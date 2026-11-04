@@ -24,7 +24,6 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         "chen_main_settings",
         "chen_vibrator_settings",
         "chen_vibrator_effect_settings",
-        "chen_wallpaper_zoom_settings",
     )
 
     @Volatile

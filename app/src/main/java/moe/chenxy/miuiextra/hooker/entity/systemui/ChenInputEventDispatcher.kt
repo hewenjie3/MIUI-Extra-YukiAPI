@@ -1,9 +1,7 @@
 package moe.chenxy.miuiextra.hooker.entity.systemui
 
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.os.Binder
 import android.os.Handler
 import android.os.Looper
@@ -61,9 +59,6 @@ object ChenInputEventDispatcher {
     /** 与 system_server 侧 SystemGestureRelayHooker 约定的广播 action 与 transact code */
     private const val ACTION_RELAY_REGISTER = "chen.action.gesture.relay.register"
 
-    /** 与 launcher 侧 HomeGestureRelayHooker 约定的「重新发布」请求广播 action */
-    private const val ACTION_RELAY_REQUEST = "chen.action.gesture.relay.request"
-
     private const val CODE_RELAY_EVENT = 1
     private const val CODE_CONFIRM = 2
 
@@ -109,7 +104,6 @@ object ChenInputEventDispatcher {
                 }
                 inited = true
                 publishRelayBinder()
-                registerRelayRequestReceiver()
                 return
             }
 
@@ -193,34 +187,6 @@ object ChenInputEventDispatcher {
         }
         relayConfirmed = false
         inited = false
-    }
-
-    /**
-     * 注册 launcher 端「重新发布」请求广播。
-     *  launcher（HomeGestureRelayHooker）启动可能晚于本类 init，首次发布的
-     *  relay binder 广播 launcher 收不到；收到请求后重新 publish 一次，
-     *  使 launcher 与 system_server 双方都能拿到最新 binder。
-     */
-    private fun registerRelayRequestReceiver() {
-        runCatching {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (intent?.action != ACTION_RELAY_REQUEST) return
-                    val callingUid = Binder.getCallingUid()
-                    val pkgs = ctx?.packageManager?.getPackagesForUid(callingUid)
-                    if (pkgs?.contains("com.miui.home") != true) {
-                        Log.w(TAG, "[ChenInputEventDispatcher] relay request denied for uid $callingUid")
-                        return
-                    }
-                    publishRelayBinder()
-                }
-            }
-            appContext?.registerReceiver(
-                receiver, IntentFilter(ACTION_RELAY_REQUEST), Context.RECEIVER_EXPORTED
-            )
-        }.onFailure {
-            Log.e(TAG, "[ChenInputEventDispatcher] register request receiver failed: $it")
-        }
     }
 
     /**

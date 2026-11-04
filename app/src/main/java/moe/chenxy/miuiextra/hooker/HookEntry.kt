@@ -3,7 +3,6 @@ package moe.chenxy.miuiextra.hooker
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import android.util.Log
-import moe.chenxy.miuiextra.hooker.entity.MiuiHomeHook
 import moe.chenxy.miuiextra.hooker.entity.SystemHooker
 import moe.chenxy.miuiextra.hooker.entity.permission.PermissionCountdownRemover
 import moe.chenxy.miuiextra.hooker.entity.systemui.SystemUIMainHooker
@@ -51,7 +50,6 @@ class HookEntry : XposedModule() {
     private fun dispatch(packageName: String) {
         when (packageName) {
             "com.android.systemui" -> SystemUIMainHooker.onHook()
-            "com.miui.home" -> MiuiHomeHook.onHook()
             "com.android.thememanager" -> ThemeManagerEnhanceHooker.onHook()
             "com.miui.personalassistant" -> PersonalAssistantThemeHooker.onHook()
             "com.miui.securitycenter",

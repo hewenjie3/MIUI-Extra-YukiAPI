@@ -11,7 +11,6 @@ import moe.chenxy.miuiextra.utils.ChenUtils
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import moe.chenxy.miuiextra.view.activity.compose.MiuiExtraSettingsScreen
 
-const val SHELL_RESTART_MIUI_HOME = "am force-stop com.miui.home"
 const val SHELL_RESTART_SYSTEMUI = "killall com.android.systemui"
 const val SHELL_RESTART_MI_WALLPAPER = "killall com.miui.miwallpaper"
 

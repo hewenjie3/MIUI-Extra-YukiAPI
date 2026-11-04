@@ -30,10 +30,6 @@
             android:exported="false"
             android:parentActivityName=".view.activity.SettingsActivity" />
         <activity
-            android:name=".view.activity.WallpaperZoomActivity"
-            android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity" />
-        <activity
             android:name=".view.activity.HomeHandleCustomActivity"
             android:exported="false"
             android:parentActivityName=".view.activity.SettingsActivity" />
