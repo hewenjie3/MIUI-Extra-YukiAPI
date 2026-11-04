@@ -47,7 +47,7 @@ class WallpaperZoomActivity : AppCompatActivity() {
         try {
             // getSharedPreferences will hooked by LSPosed and change xml file path to /data/misc/edxp**
             // will not throw SecurityException
-            getSharedPreferences("chen_wallpaper_zoom_settings", Context.MODE_WORLD_READABLE)
+            getSharedPreferences("chen_wallpaper_zoom_settings", Context.MODE_PRIVATE)
         } catch (_: SecurityException) {
         }
     }

@@ -1,82 +1,109 @@
 package moe.chenxy.miuiextra.hooker.entity.systemui
 
-import android.content.pm.ApplicationInfo
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
 import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.java.JavaClassLoader
-import de.robv.android.xposed.XSharedPreferences
-import de.robv.android.xposed.XposedHelpers
-import moe.chenxy.miuiextra.BuildConfig
-import moe.chenxy.miuiextra.utils.ChenUtils
 
-
+/**
+ * 捕获 HyperOS4 SystemUI 插件(miui.systemui.plugin)的 ClassLoader，并在其中安装插件侧 Hook。
+ *
+ * HyperOS4 原生插件加载架构：
+ * `PluginInstance$PluginFactory#createClassLoader()` 会先从静态表
+ * `PluginInstanceInjector.sClassLoaders`（Map<插件包名, ClassLoader>）中取插件 ClassLoader，
+ * 命中则直接复用；未命中才自建并回填。因此这里以 `createClassLoader()` 为主路径——命中点即在
+ * 插件 ClassLoader 创建入口，拿到的 ClassLoader 稳定且被后续插件实例复用。
+ *
+ * 同时以轮询 `sClassLoaders` 作为兜底路径，覆盖主路径未被触发（如插件早于本 Hook 安装、
+ * 或该版本未走 createClassLoader）的启动时序。捕获成功即永久停止轮询，无持续开销。
+ *
+ * 与旧实现（Hook `PluginInstance#loadPlugin` 后反射调用 `getPackage()`）的区别：
+ * HyperOS4 的 PluginInstance 已无 `getPackage()`（更名为 `packageName`/`getPackageName()`），
+ * 旧实现会抛 `NoSuchMethodError` 导致音量动效 Hook 完全失效。
+ *
+ * @author Chen
+ * @since 2026-10-23
+ */
 object SystemUIPluginHook : YukiBaseHooker() {
-    private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
+
+    private const val TAG = "Art_Chen"
+
+    /** 探针类：仅存在于 MIUI SystemUI 插件中，用于判定某 ClassLoader 是否为音量面板插件加载器 */
+    private const val PROBE_CLASS = "com.android.systemui.miui.volume.VolumePanelViewController"
+
+    /** MIUI 插件 ClassLoader 静态注册表 */
+    private const val INJECTOR_CLASS = "com.miui.systemui.plugin.PluginInstanceInjector"
+
+    @Volatile
+    private var installed = false
+
     override fun onHook() {
-        var pluginLoaderClassLoader: ClassLoader? = null
+        Log.w(TAG, "[PluginHook] onHook start")
 
-        fun loadPluginHooker(hooker: YukiBaseHooker) {
-            hooker.appClassLoader = pluginLoaderClassLoader
-            loadHooker(hooker)
-        }
-
-        fun initPluginHook() {
-            if (mainPrefs.getBoolean("use_chen_volume_animation", false)) {
-                loadPluginHooker(ChenVolumePanelAnimator)
-            }
-
-            // Optimize the fucking dim on Power Option.
-            // Someone says its 'by design'. WHAT A FUCKING 'BY DESIGN'! IT'S A BUG!
-            if (mainPrefs.getBoolean("optimize_global_action", false)) {
-                loadPluginHooker(GlobalActionOptimizer)
-            }
-
-            loadPluginHooker(StatusBarBlurUtilsHooker.ControlCenterWindowViewHooker)
-        }
-
-        // Load plugin hooker
-        if (!ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)) {
-            "com.android.systemui.shared.plugins.PluginInstance\$Factory".toClass().method {
-                name = "getClassLoader"
-                param(ApplicationInfo::class.java, JavaClassLoader)
-            }.hook {
-                after {
-                    val applicationInfo = this.args[0] as ApplicationInfo
-                    if (applicationInfo.packageName == "miui.systemui.plugin") {
-                        if (pluginLoaderClassLoader != this.result as ClassLoader) {
-                            Log.i(
-                                "Art_Chen",
-                                "ClassLoader Changed! re-init hook for SystemUIPlugin"
-                            )
-                            pluginLoaderClassLoader = this.result as ClassLoader
-                            initPluginHook()
+        // 主路径：原生插件 ClassLoader 创建入口
+        runCatching {
+            "com.android.systemui.shared.plugins.PluginInstance\$PluginFactory".toClass()
+                .method { name = "createClassLoader" }.hook {
+                    after {
+                        val result = this.result
+                        if (result is ClassLoader) {
+                            runCatching { installPluginHooker(result) }
+                                .onFailure { Log.w(TAG, "[PluginHook] capture from createClassLoader failed", it) }
                         }
                     }
                 }
-            }
-        } else {
-            // get Classloader for plugin on Android U
-            "com.android.systemui.shared.plugins.PluginInstance".toClass().method {
-                name = "loadPlugin"
-            }.hook {
-                after {
-                    val pkgName = XposedHelpers.callMethod(this.instance, "getPackage")
-                    if (pkgName == "miui.systemui.plugin") {
-                        val factory = XposedHelpers.getObjectField(this.instance, "mPluginFactory")
-                        val clsLoader = XposedHelpers.callMethod(XposedHelpers.getObjectField(factory, "mClassLoaderFactory"), "get") as ClassLoader
-                        if (pluginLoaderClassLoader != clsLoader) {
-                            Log.i(
-                                "Art_Chen",
-                                "[loadPlugin] initPluginHook"
-                            )
-                            pluginLoaderClassLoader = clsLoader
-                            initPluginHook()
-                        }
-                    }
-                }
+            Log.w(TAG, "[PluginHook] createClassLoader hooked")
+        }.onFailure { Log.w(TAG, "[PluginHook] hook createClassLoader failed", it) }
+
+        // 兜底路径：轮询静态表 sClassLoaders（捕获成功即停止）
+        val handler = Handler(Looper.getMainLooper())
+        val poll = object : Runnable {
+            private var attempts = 0
+            override fun run() {
+                if (installed) return
+                captureFromInjector()
+                if (installed) return
+                attempts++
+                handler.postDelayed(this, if (attempts < 20) 2000L else 10000L)
             }
         }
-
+        handler.postDelayed(poll, 1000L)
     }
+
+    /**
+     * 安装插件侧 Hook（幂等）。
+     *
+     * 仅校验 ClassLoader 能否加载音量面板探针类，不读取功能开关——开关状态由
+     * [ChenVolumePanelAnimator] 在每次触发时实时判定，从而「重启手机 / 重启 SystemUI /
+     * 运行中切换」三类场景行为完全一致。
+     */
+    private fun installPluginHooker(loader: ClassLoader) {
+        if (installed) return
+        if (!canLoadProbe(loader)) return
+        installed = true
+        Log.w(TAG, "[PluginHook] plugin loader captured: $loader")
+        ChenVolumePanelAnimator.appClassLoader = loader
+        loadHooker(ChenVolumePanelAnimator)
+    }
+
+    /** 从 PluginInstanceInjector.sClassLoaders 静态表中找出插件 ClassLoader */
+    private fun captureFromInjector() {
+        val injector = runCatching {
+            Class.forName(INJECTOR_CLASS, false, appClassLoader ?: javaClass.classLoader)
+        }.getOrNull() ?: return
+
+        runCatching {
+            val field = injector.getDeclaredField("sClassLoaders").apply { isAccessible = true }
+            val map = field.get(null) as? Map<*, *> ?: return
+            for (value in map.values) {
+                val loader = value as? ClassLoader ?: continue
+                installPluginHooker(loader)
+                if (installed) return
+            }
+        }.onFailure { Log.w(TAG, "[PluginHook] read sClassLoaders failed", it) }
+    }
+
+    private fun canLoadProbe(loader: ClassLoader): Boolean =
+        runCatching { loader.loadClass(PROBE_CLASS); true }.getOrDefault(false)
 }

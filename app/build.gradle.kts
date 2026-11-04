@@ -4,6 +4,7 @@ import java.io.*
 plugins {
     alias(libs.plugins.agp.app)
     alias(libs.plugins.kotlin)
+    alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.ksp)
     alias(libs.plugins.lsplugin.apksign)
     alias(libs.plugins.lsplugin.resopt)
@@ -50,8 +51,8 @@ android {
         applicationId = "moe.chenxy.miuiextra"
         minSdk = 31
         targetSdk = 35
-        versionCode = 20
-        versionName = "2.7.1-V-HyperOS1"
+        versionCode = 21
+        versionName = "2.7.2-V-HyperOS4"
     }
 
     val gitCode = getVersionCode()
@@ -89,14 +90,15 @@ android {
 
     java {
         toolchain {
-            languageVersion = JavaLanguageVersion.of(JavaVersion.VERSION_22.majorVersion)
+            // TODO: [修改] 本机仅有 JDK21，避免 Gradle 自动联网下载 JDK22 造成卡死，toolchain 由 22 降为 21
+            languageVersion = JavaLanguageVersion.of(JavaVersion.VERSION_21.majorVersion)
         }
     }
 
     kotlin {
-        jvmToolchain(JavaVersion.VERSION_22.majorVersion.toInt())
+        jvmToolchain(JavaVersion.VERSION_21.majorVersion.toInt())
         compilerOptions {
-            jvmTarget = JvmTarget.JVM_22
+            jvmTarget = JvmTarget.JVM_21
         }
     }
 
@@ -104,6 +106,8 @@ android {
 
     buildFeatures {
         buildConfig = true
+        // MODIFIED: 启用 Compose，用于重做设置界面
+        compose = true
     }
 
     lint {
@@ -149,4 +153,13 @@ dependencies {
     compileOnly(libs.xposedApi)
     implementation(libs.yukihookApi)
     ksp(libs.yukihookKsp)
+
+    // MODIFIED: Compose 设置界面依赖
+    implementation(platform(libs.composeBom))
+    implementation(libs.composeUi)
+    implementation(libs.composeUiGraphics)
+    implementation(libs.composeUiToolingPreview)
+    implementation(libs.composeMaterial3)
+    implementation(libs.composeIconsExtended)
+    implementation(libs.activityCompose)
 }

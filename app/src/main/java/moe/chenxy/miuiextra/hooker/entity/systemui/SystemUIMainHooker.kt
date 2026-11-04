@@ -8,27 +8,18 @@ import moe.chenxy.miuiextra.BuildConfig
 object SystemUIMainHooker : YukiBaseHooker() {
     override fun onHook() {
         val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
+        mainPrefs.reload()
         MiBlurCompatUtils.classLoader = this.appClassLoader
 
+        // 音量条动效：音量面板位于 SystemUI 插件(miui.systemui.plugin)内，需经插件 ClassLoader 加载
         loadHooker(SystemUIPluginHook)
 
-        if (mainPrefs.getBoolean("music_notification_optimize", false)) {
-            // Newer MIUI replaced Music Notification design, it will not work after it, so ignored all failure
-            try {
-                loadHooker(HomeHandleAnimatorHooker)
-            } catch (e: Throwable) {
-                Log.w("Art_Chen", "Failed to load SystemUIMusicNotificationHook. This version of SystemUI may not supported!")
-            }
-        }
-
-        if (mainPrefs.getBoolean("chen_home_handle_anim", false)) {
-            loadHooker(HomeHandleAnimatorHooker)
-        }
-
-        loadHooker(StatusBarBlurUtilsHooker)
-
-        if (mainPrefs.getBoolean("override_linkage_wallpaper_anim", false)) {
-            loadHooker(LinkageAnimCustomer)
+        // 手势条动画
+        val homeHandleAnim = mainPrefs.getBoolean("chen_home_handle_anim", false)
+        Log.w("Art_Chen", "[MainHooker] chen_home_handle_anim=$homeHandleAnim")
+        if (homeHandleAnim) {
+            runCatching { loadHooker(HomeHandleAnimatorHooker) }
+                .onFailure { Log.w("Art_Chen", "[MainHooker] load HomeHandleAnimatorHooker failed", it) }
         }
     }
 }

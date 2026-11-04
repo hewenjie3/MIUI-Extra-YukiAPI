@@ -1,6 +1,5 @@
 package moe.chenxy.miuiextra.hooker.entity
 
-import android.util.Log
 import android.view.View
 import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
 import com.highcapable.yukihookapi.hook.factory.method
@@ -44,16 +43,25 @@ object MiuiHomeHook : YukiBaseHooker() {
         if (zoomPrefs.getBoolean("enable_wallpaper_zoom_optimize", false)) {
             val wallpaperElem = "com.miui.home.recents.anim.WallpaperElement".toClassOrNull()
             if (wallpaperElem != null) {
-                Log.i("Art_Chen", "WallpaperZoomOptimizer: OS1 New Arch Home detected!")
                 loadHooker(WallpaperZoomOptimizeOS1NewArch)
             } else {
-                Log.i("Art_Chen", "WallpaperZoomOptimizer: Legacy Arch Home detected!")
                 loadHooker(WallpaperZoomOptimizeLegacy)
             }
         }
 
         loadHooker(ViewBlurHooker)
         loadHooker(TitleShadowHooker)
+
+        // 手势条跟手事件中继：转发 NavStubView 事件流给 SystemUI，
+        // 修复 app 内上滑触发 HOME 手势后事件流移交导致的跟手断流
+        if (mainPrefs.getBoolean("chen_home_handle_anim", false)) {
+            loadHooker(moe.chenxy.miuiextra.hooker.entity.home.HomeGestureRelayHooker)
+        }
+
+        // 主题破解：桌面侧付费小组件免费语义 + framework DRM 绕过
+        if (mainPrefs.getBoolean("theme_compatible_enabled", false)) {
+            loadHooker(moe.chenxy.miuiextra.hooker.entity.theme.ThemeHomeWidgetHooker)
+        }
 
 
         "com.miui.home.launcher.compat.UserPresentAnimationCompatV12Phone".toClass().apply {

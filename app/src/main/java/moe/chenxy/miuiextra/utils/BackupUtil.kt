@@ -3,7 +3,6 @@ package moe.chenxy.miuiextra.utils
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
-import android.util.Log
 import android.widget.Toast
 import moe.chenxy.miuiextra.R
 import org.json.JSONArray
@@ -25,7 +24,7 @@ object BackupUtil {
     fun createJsonByPref(name: String, context: Context) : JSONObject {
         val ret = JSONObject()
         val content: JSONObject
-        val pref = context.getSharedPreferences(name, Context.MODE_WORLD_READABLE)
+        val pref = context.getSharedPreferences(name, Context.MODE_PRIVATE)
 
         ret.put("name", name)
         content = JSONObject(pref.all)
@@ -48,7 +47,6 @@ object BackupUtil {
 
     @SuppressLint("WorldReadableFiles")
     fun triggerRestoreFile(uri: Uri, context: Context, perfNames: List<String>) {
-        Log.i("Art_Chen", "restore $perfNames")
         // Read json first
         val stringBuilder = StringBuilder()
         context.contentResolver.openInputStream(uri)?.use { inputStream ->
@@ -75,13 +73,12 @@ object BackupUtil {
                 return
             }
 
-            val prefEditor = context.getSharedPreferences(pName, Context.MODE_WORLD_READABLE).edit()
+            val prefEditor = context.getSharedPreferences(pName, Context.MODE_PRIVATE).edit()
             val content = jsonObj.getJSONObject("content")
             val keys = content.keys()
             while (keys.hasNext()) {
                 val key = keys.next()
                 var value = content.get(key)
-                Log.d("Art_Chen", "restoring $key, $value")
 
                 when (value) {
                     is String -> {
@@ -106,6 +103,8 @@ object BackupUtil {
                 }
             }
             prefEditor.apply()
+            // 恢复完成后实时广播，通知注入进程更新内存态配置
+            PrefsLiveSync.notifyChanged(context, pName)
         }
         Toast.makeText(context, R.string.restore_success, Toast.LENGTH_SHORT).show()
     }

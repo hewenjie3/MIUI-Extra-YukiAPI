@@ -96,7 +96,11 @@ object MiWallpaperHook : YukiBaseHooker() {
 //            }
         }
 
-        "com.miui.miwallpaper.opengl.AnimatorProgram".toClass().apply {
+        // HyperOS4(Android17) 将 AnimatorProgram 迁移到 opengl.ordinary 子包，
+        // 优先加载新包名，失败再回退旧包名以兼容旧版 MIUI/HyperOS
+        runCatching { "com.miui.miwallpaper.opengl.ordinary.AnimatorProgram".toClass() }
+            .getOrElse { "com.miui.miwallpaper.opengl.AnimatorProgram".toClass() }
+            .apply {
             method {
                 name = "startRevealAnim"
                 param(BooleanType)
@@ -127,10 +131,6 @@ object MiWallpaperHook : YukiBaseHooker() {
                     val mProgram = XposedHelpers.getObjectField(this.instance, "mProgram")
                     val mRevealValue = XposedHelpers.getFloatField(mProgram, "mRevealValue")
 
-                    Log.i(
-                        "Art_Chen",
-                        "startRevealAnim: awake = $awake, current duration $i, from $mRevealValue to $f"
-                    )
                     mRevealAnimator.duration = i.toLong()
                     mRevealAnimator.setFloatValues(mRevealValue, f)
 //                    if (mUseChenScreenOnAnim) {
@@ -145,8 +145,6 @@ object MiWallpaperHook : YukiBaseHooker() {
                     if (mUseChenScreenOnAnim) {
                         startScaleAnim(awake)
                     }
-
-                    Log.i("Art_Chen", "startRevealAnim: run!")
                 }
             }
 
@@ -194,10 +192,6 @@ object MiWallpaperHook : YukiBaseHooker() {
                         "mWorkerHandler"
                     ) as Handler
                     if (mLayoutParams?.alpha == 1f && !mIsShowingRevealBlack) {
-                        Log.i(
-                            "Art_Chen",
-                            "pre start alpha animation, alpha ${mLayoutParams!!.alpha}, mIsShowingRevealBlack $mIsShowingRevealBlack"
-                        )
                         mainPrefs.reload()
                         mWorkerHandler.post {
                             val valueAnimation = ValueAnimator()
@@ -245,7 +239,6 @@ object MiWallpaperHook : YukiBaseHooker() {
         private var scalePerMin: Runnable = Runnable {
             val random = Random.nextFloat() / 10
             val target = if (mScaleValue > 0.7f) mScaleValue - random else mScaleValue + random
-            Log.d("Art_Chen", "scalePerMin trigger. $target")
             startScaleAnim(target, 2000)
             handler?.postDelayed(scalePerMin, 1 * 60000)
         }
@@ -262,7 +255,6 @@ object MiWallpaperHook : YukiBaseHooker() {
             }
 
             startScaleAnim(!toAod)
-            Log.i("Art_Chen", "onAodWallpaperAnimTriggered toAod $toAod")
             lastToAod = toAod
         }
 
@@ -301,8 +293,6 @@ object MiWallpaperHook : YukiBaseHooker() {
             if (scaleAnimator!!.isRunning) scaleAnimator!!.cancel()
 
             isSameImage = XposedHelpers.callMethod(mWSC, "isSameImageWallpaper") as Boolean
-
-            Log.i("Art_Chen", "zoomIn $zoomIn, isSameImage $isSameImage")
 
             scaleAnimator!!.setFloatValues(mScaleValue, if (zoomIn) 1f else 0.6f)
             scaleAnimator!!.duration = if (zoomIn) 1000 else 2000
@@ -345,8 +335,6 @@ object MiWallpaperHook : YukiBaseHooker() {
                                 XposedHelpers.callMethod(this.instance, "refresh")
                             }
                         }
-                        Log.i("Art_Chen", "scale animation init! instance ${this.instance.javaClass}")
-
                     }
                 }
             }
@@ -373,10 +361,6 @@ object MiWallpaperHook : YukiBaseHooker() {
                             return@before
                         }
 
-                        Log.v(
-                            "Art_Chen",
-                            "need animation!! override setGLViewport! this class = ${this.instance.javaClass}"
-                        )
                         val mSurfaceSize =
                             XposedHelpers.getObjectField(
                                 this.instance,
@@ -386,10 +370,6 @@ object MiWallpaperHook : YukiBaseHooker() {
                         val f3 = (1.0f - f2) / 2.0f
                         val width = mSurfaceSize.width()
                         val height = mSurfaceSize.height()
-                        Log.v(
-                            "Art_Chen",
-                            "setGLViewport mScaleValue $mScaleValue"
-                        )
                         GLES20.glViewport(
                             ((mSurfaceSize.left + (width * f3)).toInt()),
                             ((mSurfaceSize.top + (f3 * height)).toInt()),

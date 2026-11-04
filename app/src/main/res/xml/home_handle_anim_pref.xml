@@ -1,6 +1,21 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
+    <PreferenceCategory app:title="@string/home_handle_custom_header" app:key="anim_follow">
+        <rikka.material.preference.MaterialSwitchPreference
+            app:key="home_handle_follow_enabled"
+            app:defaultValue="true"
+            app:title="@string/home_handle_follow_title"
+            app:summary="@string/home_handle_follow_summary" />
+        <SeekBarPreference
+            android:max="400"
+            app:key="home_handle_follow_max"
+            app:defaultValue="160"
+            app:min="0"
+            app:updatesContinuously="true"
+            app:title="@string/home_handle_follow_max_title" />
+    </PreferenceCategory>
+
     <PreferenceCategory app:title="@string/normal_state_title" app:key="anim_on_normal">
         <SeekBarPreference
             android:max="100"

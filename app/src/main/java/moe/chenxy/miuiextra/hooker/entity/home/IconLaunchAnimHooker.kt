@@ -1,7 +1,5 @@
 package moe.chenxy.miuiextra.hooker.entity.home
 
-import android.util.Log
-import android.view.MotionEvent
 import com.highcapable.yukihookapi.hook.core.YukiMemberHookCreator
 import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
 import com.highcapable.yukihookapi.hook.factory.method
@@ -31,11 +29,6 @@ object IconLaunchAnimHooker : YukiBaseHooker() {
                 }
             }
             after {
-                val motionEvent = this.args[0] as MotionEvent
-                Log.v(
-                    "Art_Chen",
-                    "onInputConsumerEvent: Action: ${motionEvent.action}, return ${this.result}. x: ${motionEvent.x} y: ${motionEvent.y}"
-                )
                 val mAppToHomeAnim2 =
                     XposedHelpers.getObjectField(this.instance, "mAppToHomeAnim2")
                 if (mAppToHomeAnim2 == null && mAppToHomeAnim2Bak != null) {
@@ -65,11 +58,6 @@ object IconLaunchAnimHooker : YukiBaseHooker() {
                 }
             }
             after {
-                val motionEvent = args[0] as MotionEvent
-                Log.v(
-                    "Art_Chen",
-                    "onInputConsumerEvent: Action: ${motionEvent.action}, return $result. x: ${motionEvent.x} y: ${motionEvent.y}"
-                )
                 val mAppToHomeAnim2 =
                     XposedHelpers.getObjectField(instance, "mAppToHomeAnim2")
                 if (mAppToHomeAnim2 == null && mAppToHomeAnim2Bak != null) {

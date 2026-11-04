@@ -46,10 +46,6 @@ object PowerKeeperHook : YukiBaseHooker() {
                         Log.e("Art_Chen", "[PowerKeeper] Old Version PowerKeeper detected!!")
                         mThiz = this.instance
                         if (mainPrefs.getBoolean("force_enable_refresh_custom", false)) {
-                            Log.d(
-                                "Art_Chen",
-                                "[PowerKeeper][CustomPolicy] Force Enabled refresh rate policy!"
-                            )
                             val mAppliedChenPolicy =
                                 Settings.System.getString(
                                     mContext.contentResolver,
@@ -77,19 +73,11 @@ object PowerKeeperHook : YukiBaseHooker() {
                             }
 
                             setAllCustomAppToTopApp(mContext)
-                            Log.d(
-                                "Art_Chen",
-                                "[PowerKeeper][CustomPolicy] Now TopApp Replaced to Custom App List"
-                            )
 
                             // Watch RefreshRate List Changed
                             val contentObserver =
                                 object : ContentObserver(this.instance as Handler?) {
                                     override fun onChange(selfChange: Boolean, uri: Uri?) {
-                                        Log.d(
-                                            "Art_Chen",
-                                            "[PowerKeeper][CustomPolicy] list changed, let's update it!"
-                                        )
                                         getNewTopAppsList(mContext)
                                     }
                                 }
@@ -117,17 +105,12 @@ object PowerKeeperHook : YukiBaseHooker() {
                             )
                         }
                     } else {
-                        Log.i(
-                            "Art_Chen",
-                            "[PowerKeeper][CustomRefreshRatePolicy] Native Supported Version PowerKeeper detected!!"
-                        )
                         val mAppliedChenPolicy =
                             Settings.System.getString(
                                 mContext.contentResolver,
                                 "custom_mode_is_chen_policy"
                             ) == "true"
                         if (mAppliedChenPolicy) {
-                            Log.i("Art_Chen", "cleanup chen policy to use official policy.")
                             Settings.System.putString(
                                 mContext.contentResolver,
                                 "custom_mode_is_chen_policy",
@@ -215,10 +198,6 @@ object PowerKeeperHook : YukiBaseHooker() {
                                 this.args[0] as String
                             )
                         ) {
-                            Log.i(
-                                "Art_Chen",
-                                "[PowerKeeper][CustomPolicy] Ignored non 60 fps Video App fps setting action!"
-                            )
                             this.result = null
                         }
 
@@ -228,10 +207,6 @@ object PowerKeeperHook : YukiBaseHooker() {
                             ) && fps == 60
                         ) {
                             val mUserFPS = XposedHelpers.getIntField(this.instance, "mUserFps")
-                            Log.i(
-                                "Art_Chen",
-                                "[PowerKeeper][CustomPolicy] App ${this.args[0] as String} not in 60fps list!!! Just set to UserFPS directly"
-                            )
                             setCurrentUserFpsAsFinal(this.instance)
                             this.args[1] = mUserFPS
                         }
@@ -253,10 +228,6 @@ object PowerKeeperHook : YukiBaseHooker() {
                                 this.instance,
                                 "mContext"
                             ) as Context
-                            Log.i(
-                                "Art_Chen",
-                                "App Refresh rate policy changed by Cloud Control!! re-apply mTopApps List!"
-                            )
                             setAllCustomAppToTopApp(mContext)
                         }
                     }
@@ -294,14 +265,8 @@ object PowerKeeperHook : YukiBaseHooker() {
     }
 
     private fun initCustomBlackList(context: Context) {
-        Log.d(
-            "Art_Chen",
-            "[PowerKeeper][CustomPolicy] initCustomBlackList--> Get Top Apps and Video Apps"
-        )
         val mTopApps = XposedHelpers.getObjectField(mThiz, "mTopApps") as ArrayMap<*, *>
         val mVideoApps = XposedHelpers.getObjectField(mThiz, "mVideoApps") as ArraySet<*>
-
-        Log.d("Art_Chen", "[PowerKeeper][CustomPolicy] initCustomBlackList")
 
         // Clear Before set
         Settings.Global.putString(context.contentResolver, SETTINGS_CUSTOM_ARRAY_KEY, "")
@@ -337,15 +302,12 @@ object PowerKeeperHook : YukiBaseHooker() {
         val mCurrentTopApps =
             XposedHelpers.getObjectField(mThiz, "mTopApps") as ArrayMap<String, Int>
 
-        Log.d("Art_Chen", "[PowerKeeper][CustomPolicy] handleBlackListChanged pkgName: $pkgName")
         if (pkgArr[1] == "1") {
-            Log.i("Art_Chen", "[PowerKeeper][CustomPolicy] blacklist removed for ${pkgArr[0]}")
             removeAppsFromList(context, pkgArr[0])
             if (mCurrentTopApps.contains(pkgArr[0])) {
                 mCurrentTopApps.remove(pkgArr[0])
             }
         } else {
-            Log.i("Art_Chen", "[PowerKeeper][CustomPolicy] blacklist added for ${pkgArr[0]}")
             addNewBlackListAppsToList(context, pkgArr[0])
             mCurrentTopApps[pkgArr[0]] = 60
         }
@@ -364,10 +326,6 @@ object PowerKeeperHook : YukiBaseHooker() {
                 else
                     "$listStr,$packageName"
             )
-            Log.d(
-                "Art_Chen",
-                "[PowerKeeper][CustomPolicy] added New BlackList Apps To List, pkgName: $packageName"
-            )
         }
     }
 
@@ -376,10 +334,6 @@ object PowerKeeperHook : YukiBaseHooker() {
         val listArr = listStrToArr(listStr)
         if (listArr.contains(packageName)) {
             listArr.remove(packageName)
-            Log.d(
-                "Art_Chen",
-                "[PowerKeeper][CustomPolicy] removeAppsFromList, pkgName: $packageName"
-            )
         }
         Settings.Global.putString(
             context.contentResolver,

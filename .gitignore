@@ -1,19 +1,53 @@
+# ---- Build / Gradle ----
+.gradle/
+build/
+app/build/
+app/release/
+local.properties
 *.iml
-.gradle
-/local.properties
-/.idea/caches
-/.idea/libraries
-/.idea/modules.xml
-/.idea/workspace.xml
-/.idea/navEditor.xml
-/.idea/assetWizardSettings.xml
-.DS_Store
-/build
-/captures
+.kotlin/
 .externalNativeBuild
 .cxx
-local.properties
 
-# Ignore tmp file for yuki hook api
+# ---- IDE ----
+.idea/
+.DS_Store
+.vscode/
+
+# ---- Android 产物 / 二进制依赖 ----
+*.apk
+*.ap_
+*.dex
+*.jar
+!gradle/wrapper/gradle-wrapper.jar
+*.zip
+*.arsc
+*.so
+
+# ---- 反编译 / 调试临时文件（不进仓库）----
+*_dump.txt
+*_dump.md
+cls*_dump.txt
+svc_classes*.txt
+sysui_classes*.txt
+classes*.txt
+plugin.apk
+services.jar
+services.zip
+sysui.apk
+svcjar/
+sysui_dex/
+_atk/
+logcat*.txt
+
+# ---- 临时截图 / 调试文档 ----
+ui*.png
+debug-*.md
+*.log
+
+# ---- 误嵌套的项目副本（可手动删除）----
+MIUI-Extra-YukiAPI/
+
+# ---- Ignore tmp file for yuki hook api ----
 assets/xposed_init
 resources/META-INF/yukihookapi_init

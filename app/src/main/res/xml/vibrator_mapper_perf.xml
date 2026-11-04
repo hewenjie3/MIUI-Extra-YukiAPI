@@ -6,6 +6,15 @@
         android:title="@string/enable_vibrator_remap_title" />
 
     <PreferenceCategory app:title="@string/map_range_header" app:key="map_range_category">
+        <SeekBarPreference
+            android:max="3"
+            app:key="vibrator_remap_strength"
+            app:defaultValue="2"
+            app:min="1"
+            app:updatesContinuously="true"
+            app:title="@string/vibrator_remap_strength_title"
+            app:useSimpleSummaryProvider="true" />
+
         <EditTextPreference
             app:key="map_range_1_10"
             app:defaultValue="5"

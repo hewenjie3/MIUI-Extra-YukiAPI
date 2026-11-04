@@ -25,6 +25,8 @@
     <string name="cancel">Cancel</string>
     <string name="map_range_header">Range to ID Map Settings</string>
     <string name="enable_vibrator_remap_title">Enable Vibrator Remap</string>
+    <string name="vibrator_remap_strength_title">Vibrate Strength (1-3)</string>
+    <string name="vibrator_remap_strength_summary">Strength of remapped vibration: 1 = weakest, 3 = strongest</string>
     <string name="may_need_reboot">This Settings may need reboot to apply</string>
     <string name="may_need_reboot_PowerKeeper">This Settings need reboot PowerKeeper to apply</string>
     <string name="may_need_reboot_miui_home">This Settings need reboot MiuiHome to apply</string>
@@ -82,7 +84,11 @@
     <string name="chen_home_handle_anim_summary">Enable the smooth gesture line animation with Love by Art_Chen</string>
     <string name="home_handle_y_val_title">Home Handle Default offset-Y</string>
     <string name="chen_home_handle_anim_turbo_mode_title">Use Boost Mode for Gesture Line Animation</string>
-    <string name="chen_home_handle_anim_turbo_mode_summary">Will let Gesture Line can be move outside the nav bar</string>
+    <string name="chen_home_handle_anim_turbo_mode_summary">Boost mode raises the follow factor so the gesture line moves more noticeably with your finger</string>
+    <string name="home_handle_follow_title">Follow Finger</string>
+    <string name="home_handle_follow_summary">The gesture line follows your finger while pressed in the navigation area</string>
+    <string name="home_handle_follow_max_title">Follow Range (px)</string>
+    <string name="home_handle_custom_header">Follow &amp; State</string>
     <string name="chen_home_handle_no_space_title">Immersion Gesture Bar</string>
     <string name="chen_home_handle_no_space_summary">Will make navigation bar window has all inset mode</string>
     <string name="chen_home_handle_auto_transparent_title">Home Handle Auto Transparent</string>
@@ -117,8 +123,8 @@
     <string name="home_handle_auto_trans_alphaval_title">Auto Transparent Degree</string>
     <string name="defaults">Default</string>
     <string name="home_handle_anim_custom_title">Custom Home Handle Animation</string>
-    <string name="normal_state_title">Normal State</string>
-    <string name="pressed_state_title">Pressed State</string>
+    <string name="normal_state_title">In-App State</string>
+    <string name="pressed_state_title">Pressed State (finger down)</string>
     <string name="home_state_title">Home State</string>
     <string name="home_handle_scale_x_title">Scale X</string>
     <string name="home_handle_scale_y_title">Scale Y</string>

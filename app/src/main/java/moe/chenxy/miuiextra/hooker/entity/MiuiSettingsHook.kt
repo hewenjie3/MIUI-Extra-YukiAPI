@@ -2,7 +2,6 @@ package moe.chenxy.miuiextra.hooker.entity
 
 import android.content.Context
 import android.provider.Settings
-import android.util.Log
 import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
 import com.highcapable.yukihookapi.hook.type.android.ContextClass
 import com.highcapable.yukihookapi.hook.type.java.BooleanType
@@ -35,10 +34,6 @@ object MiuiSettingsHook : YukiBaseHooker() {
                 }
                 beforeHook {
                     if (isChenMode) {
-                        Log.v(
-                            "Art_Chen",
-                            "[MiSettings][CustomMode] It's Chen Policy Mode, Do nothing for DB"
-                        )
                         this.result = null
                     }
                 }
@@ -50,7 +45,6 @@ object MiuiSettingsHook : YukiBaseHooker() {
                 }
                 beforeHook {
                     if (isChenMode) {
-                        Log.i("Art_Chen", "It's Chen Policy Mode, Let's query chen's List!")
                         val listStr = Settings.Global.getString(
                             mContext.contentResolver,
                             PowerKeeperHook.SETTINGS_CUSTOM_ARRAY_KEY

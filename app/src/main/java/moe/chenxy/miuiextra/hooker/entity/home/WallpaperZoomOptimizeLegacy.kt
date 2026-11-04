@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.util.Log
 import android.view.Display
 import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
 import com.highcapable.yukihookapi.hook.factory.constructor
@@ -274,9 +273,7 @@ object WallpaperZoomOptimizeLegacy : YukiBaseHooker() {
                         "getDisplayState",
                         mLauncher
                     )
-                    Log.i("Art_Chen", "onDisplayChanged!! current Status: $screenState")
                     if (lastScreenState == screenState) {
-                        Log.v("Art_Chen", "screenState not changed, ignore wallpaper auto zoom")
                         return@before
                     }
                     if (screenState == Display.STATE_DOZE || screenState == Display.STATE_DOZE_SUSPEND || screenState == Display.STATE_OFF) {
@@ -338,10 +335,6 @@ object WallpaperZoomOptimizeLegacy : YukiBaseHooker() {
                 Boolean::class.javaPrimitiveType).hook {
                 before {
                     if (isLaunching) {
-                        Log.i(
-                            "Art_Chen",
-                            "sync_wallpaper_and_app_anim enabled, ignore wallpaper zoom when launch"
-                        )
                         this.result = null
                     }
                 }
