@@ -1,11 +1,9 @@
 package moe.chenxy.miuiextra.hooker.entity
 
-import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.hooker.entity.framework.SystemGestureRelayHooker
 import moe.chenxy.miuiextra.hooker.entity.framework.VibratorMapHooker
 import moe.chenxy.miuiextra.hooker.entity.theme.ThemeDrmBypass
 import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
 
 /**
  * system_server 侧 Hook 入口。
@@ -17,8 +15,6 @@ import moe.chenxy.miuiextra.xposed.XSharedPreferences
  */
 object SystemHooker : BaseHooker() {
 
-    private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
-
     override fun onHook() {
         // 震动重映射
         loadHooker(VibratorMapHooker)
@@ -26,10 +22,9 @@ object SystemHooker : BaseHooker() {
         // 实现手势条全场景（应用内）跟手
         loadHooker(SystemGestureRelayHooker)
 
-        // 主题破解：绕过 framework DRM 校验，防止第三方主题被系统自动还原
-        mainPrefs.reload()
-        if (mainPrefs.getBoolean("theme_compatible_enabled", false)) {
-            ThemeDrmBypass.install()
-        }
+        // 主题破解：常驻安装 DRM 绕过，开关在每次校验调用时读取。
+        // system_server 启动极早，若在安装时依赖远程配置，可能因时序问题
+        // 导致整次开机内的定时 DRM 校验未被拦截、主题被还原。
+        ThemeDrmBypass.install()
     }
 }

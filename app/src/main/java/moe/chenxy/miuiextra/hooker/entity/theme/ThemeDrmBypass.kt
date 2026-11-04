@@ -1,9 +1,10 @@
 package moe.chenxy.miuiextra.hooker.entity.theme
 
 import android.util.Log
+import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.xposed.MethodHookParam
 import moe.chenxy.miuiextra.xposed.XC_MethodHook
-import moe.chenxy.miuiextra.xposed.XC_MethodReplacement
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
 import moe.chenxy.miuiextra.xposed.XposedBridge
 import moe.chenxy.miuiextra.xposed.XposedHelpers
 
@@ -27,6 +28,18 @@ object ThemeDrmBypass {
     /** 每个进程只安装一次 */
     @Volatile
     private var installed = false
+
+    private val mainPrefs =
+        XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
+
+    /**
+     * 开关在每次校验调用时实时读取。
+     *
+     * 不在安装时判断：system_server 启动极早，若此时远程配置尚未就绪，
+     * 条件安装会导致本次开机内所有 DRM 校验失效（表现为主题/图标在系统
+     * 定时校验后被还原）。常驻 hook + 调用时判断可彻底规避该时序问题。
+     */
+    fun isEnabled(): Boolean = mainPrefs.getBoolean("theme_compatible_enabled", false)
 
     /** DRM_SUCCESS 枚举常量（反射获取，避免编译期依赖 framework） */
     val drmSuccess: Any? by lazy {
@@ -52,20 +65,43 @@ object ThemeDrmBypass {
             // 按方法名匹配全部重载，不锁定参数签名，对 OS4 各版本均生效
             XposedBridge.hookAllMethods(drmClass, "isLegal", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    drmSuccess?.let { param.result = it }
+                    if (!isEnabled()) return
+                    // 优先使用启动时反射到的常量；失败时按返回类型枚举兜底
+                    val success = drmSuccess ?: runCatching {
+                        (param.method as? java.lang.reflect.Method)?.returnType?.enumConstants
+                            ?.firstOrNull { (it as? Enum<*>)?.name == "DRM_SUCCESS" }
+                    }.getOrNull() ?: return
+                    param.result = success
                 }
             })
 
             // 广告支持开关：读取返回 false / 写入拦截
-            XposedBridge.hookAllMethods(
-                drmClass, "isSupportAd", XC_MethodReplacement.returnConstant(false)
-            )
+            XposedBridge.hookAllMethods(drmClass, "isSupportAd", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (isEnabled()) param.result = false
+                }
+            })
             XposedBridge.hookAllMethods(drmClass, "setSupportAd", object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     // void 方法在 before 中 setResult 即跳过原方法
-                    param.result = null
+                    if (isEnabled()) param.result = null
                 }
             })
+
+            // 双保险：跳过 framework 的定时 DRM 校验本身。
+            // 仅拦截 ThemeReceiver 的周期性校验，不影响用户手动切换/删除主题。
+            runCatching {
+                val receiverClass = Class.forName("miui.drm.ThemeReceiver")
+                XposedBridge.hookAllMethods(
+                    receiverClass, "validateTheme", object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            if (!isEnabled()) return
+                            Log.i(TAG, "[ThemeCompat] skip periodic DRM validation")
+                            param.result = null
+                        }
+                    }
+                )
+            }.onFailure { Log.w(TAG, "[ThemeCompat] ThemeReceiver hook failed: $it") }
             Log.w(TAG, "[ThemeCompat] DrmManager bypass installed")
         }.onFailure { Log.w(TAG, "[ThemeCompat] DrmManager bypass failed: $it") }
     }
