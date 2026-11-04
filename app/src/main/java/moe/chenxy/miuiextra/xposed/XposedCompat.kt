@@ -77,8 +77,34 @@ object XposedHelpers {
     fun callMethod(obj: Any?, name: String, vararg args: Any?): Any? =
         findMethod(requireTarget(obj, name).javaClass, name, args).invoke(obj, *args)
 
+    /**
+     * 按显式参数类型调用方法（兼容 Xposed `callMethod(Object, String, Class[], Object...)`）。
+     * 适用于存在同名重载、无法仅靠运行时参数推断签名的场景。
+     */
+    fun callMethod(
+        obj: Any?,
+        name: String,
+        paramTypes: Array<Class<*>?>,
+        vararg args: Any?,
+    ): Any? {
+        val target = requireTarget(obj, name)
+        val types = paramTypes.map { it ?: Any::class.java }.toTypedArray()
+        return findMethodExact(target.javaClass, name, *types).invoke(target, *args)
+    }
+
     fun callStaticMethod(clazz: Class<*>, name: String, vararg args: Any?): Any? =
         findMethod(clazz, name, args).invoke(null, *args)
+
+    /** 按显式参数类型调用静态方法（兼容 Xposed `callStaticMethod(Class, String, Class[], Object...)`）。 */
+    fun callStaticMethod(
+        clazz: Class<*>,
+        name: String,
+        paramTypes: Array<Class<*>?>,
+        vararg args: Any?,
+    ): Any? {
+        val types = paramTypes.map { it ?: Any::class.java }.toTypedArray()
+        return findMethodExact(clazz, name, *types).invoke(null, *args)
+    }
 
     private fun requireTarget(obj: Any?, name: String): Any =
         obj ?: throw IllegalArgumentException("调用 $name 时目标对象为 null")
@@ -125,7 +151,15 @@ class MethodHookParam internal constructor(
     val args: Array<Any?>,
 ) {
 
+    /**
+     * 方法返回值。赋值即视为覆盖返回值（语义与 Xposed 一致）：
+     * before 中赋值会跳过原方法，after 中赋值会替换原返回值。
+     */
     var result: Any? = null
+        set(value) {
+            field = value
+            resultSet = true
+        }
 
     internal var resultSet: Boolean = false
         private set

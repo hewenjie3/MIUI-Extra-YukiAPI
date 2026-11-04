@@ -24,8 +24,15 @@ class HookParam internal constructor(
     val instance: Any
         get() = thisObject ?: error("静态方法没有实例")
 
+    /**
+     * 方法返回值。赋值即视为覆盖返回值（语义与 Xposed 一致）：
+     * before 中赋值会跳过原方法，after 中赋值会替换原返回值。
+     */
     var result: Any? = null
-        internal set
+        internal set(value) {
+            field = value
+            resultSet = true
+        }
 
     internal var resultSet: Boolean = false
         private set
