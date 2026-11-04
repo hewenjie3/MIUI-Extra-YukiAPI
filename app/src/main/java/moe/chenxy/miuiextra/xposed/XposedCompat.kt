@@ -121,7 +121,7 @@ object XposedHelpers {
 /** Xposed API 82 回调参数的最小兼容实现 */
 class MethodHookParam internal constructor(
     val method: Member,
-    val thisObject: Any?,
+    var thisObject: Any?,
     val args: Array<Any?>,
 ) {
 
@@ -192,6 +192,9 @@ object XposedBridge {
                 callback.beforeHookedMethod(param)
                 if (param.resultSet) return@intercept param.result
                 val ret = chain.proceed(args)
+                // 构造器 hook 的实例在 proceed 之后才可用
+                param.thisObject =
+                    runCatching { chain.thisObject }.getOrNull() ?: param.thisObject
                 param.result = ret
                 callback.afterHookedMethod(param)
                 if (param.resultSet) param.result else ret

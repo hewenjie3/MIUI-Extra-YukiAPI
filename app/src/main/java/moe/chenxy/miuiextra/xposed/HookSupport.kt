@@ -16,7 +16,7 @@ import java.lang.reflect.Method
  */
 class HookParam internal constructor(
     val executable: Executable,
-    val thisObject: Any?,
+    var thisObject: Any?,
     val args: Array<Any?>,
 ) {
 
@@ -52,6 +52,8 @@ internal fun hookExecutable(
             before?.invoke(param)
             if (param.resultSet) return@intercept param.result
             val ret = chain.proceed(args)
+            // 构造器 hook 的实例在 proceed 之后才可用
+            param.thisObject = runCatching { chain.thisObject }.getOrNull() ?: param.thisObject
             param.result = ret
             after?.invoke(param)
             if (param.resultSet) param.result else ret

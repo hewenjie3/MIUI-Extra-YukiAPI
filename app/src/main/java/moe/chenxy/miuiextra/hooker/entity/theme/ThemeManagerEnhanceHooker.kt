@@ -77,11 +77,11 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
             val clazz = "com.android.thememanager.detail.theme.model.OnlineResourceDetail".toClass()
             XposedBridge.hookAllMethods(clazz, "toResource", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
-                    if (param.thisObject == null) return
+                    val thisObject = param.thisObject ?: return
                     runCatching {
-                        val field = param.thisObject.javaClass.getDeclaredField("bought")
+                        val field = thisObject.javaClass.getDeclaredField("bought")
                         field.isAccessible = true
-                        field.set(param.thisObject, true)
+                        field.set(thisObject, true)
                     }
                 }
             })

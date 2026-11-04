@@ -13,7 +13,6 @@
     <string name="force_current_refresh_rate_title">Disable HyperOS Refresh Rate Policy</string>
     <string name="force_current_refresh_rate_off">Refresh Rate will control by HyperOS dynamically</string>
     <string name="force_current_refresh_rate_on">Refresh Rate will keep to your settings</string>
-    <string name="xposed_desc">Let\'s roll to HyperOS\'s World! @ Art_Chen</string>
 
     <string name="m90Hz_game_apps">90Hz Game Apps</string>
     <string name="m90Hz_game_apps_summary">The games in this list will run at 90Hz, but otherwise 60Hz to avoid tearing</string>

@@ -1,17 +1,4 @@
 <resources>
-    <string-array name="xposedscope">
-        <item>com.miui.powerkeeper</item>
-        <item>android</item>
-        <item>com.miui.home</item>
-        <item>com.xiaomi.misettings</item>
-        <item>com.android.systemui</item>
-        <item>com.miui.miwallpaper</item>
-        <item>com.android.thememanager</item>
-        <item>com.miui.personalassistant</item>
-        <item>com.miui.securitycenter</item>
-        <item>com.android.settings</item>
-        <item>com.android.permissioncontroller</item>
-    </string-array>
     <string-array name="volume_animation_effect_entries">
         <item>@string/shift</item>
         <item>@string/stretch</item>
