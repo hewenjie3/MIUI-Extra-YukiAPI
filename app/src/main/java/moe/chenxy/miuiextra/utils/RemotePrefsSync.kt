@@ -32,6 +32,9 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
 
     private var appContext: Context? = null
 
+    /** SharedPreferences 内部用弱引用保存监听器，这里持有强引用避免被回收 */
+    private val listeners = ArrayList<SharedPreferences.OnSharedPreferenceChangeListener>(GROUPS.size)
+
     @Volatile
     private var initialized = false
 
@@ -42,13 +45,18 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         runCatching { XposedServiceHelper.registerListener(this) }
             .onFailure { Log.w(TAG, "[RemotePrefs] register service listener failed", it) }
         GROUPS.forEach { group ->
-            context.getSharedPreferences(group, Context.MODE_PRIVATE)
-                .registerOnSharedPreferenceChangeListener { prefs, _ -> push(group, prefs) }
+            val prefs = context.getSharedPreferences(group, Context.MODE_PRIVATE)
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, _ ->
+                push(group, changed)
+            }
+            listeners.add(listener)
+            prefs.registerOnSharedPreferenceChangeListener(listener)
         }
     }
 
     override fun onServiceBind(service: XposedService) {
         this.service = service
+        Log.i(TAG, "[RemotePrefs] libxposed service bound")
         pushAll()
     }
 
@@ -64,8 +72,10 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
     }
 
     private fun push(group: String, prefs: SharedPreferences) {
-        val service = service ?: return
+        val service = service
         val values = prefs.all
+        Log.i(TAG, "[RemotePrefs] push $group keys=${values.size} service=${service != null}")
+        if (service == null) return
         if (values.isEmpty()) return
         runCatching {
             val editor = service.getRemotePreferences(group).edit()
@@ -80,6 +90,7 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
                 }
             }
             editor.commit()
+            Log.i(TAG, "[RemotePrefs] commit $group ok")
         }.onFailure { Log.w(TAG, "[RemotePrefs] sync $group failed", it) }
     }
 }

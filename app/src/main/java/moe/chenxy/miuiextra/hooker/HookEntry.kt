@@ -2,6 +2,7 @@ package moe.chenxy.miuiextra.hooker
 
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
+import android.util.Log
 import moe.chenxy.miuiextra.hooker.entity.MiuiHomeHook
 import moe.chenxy.miuiextra.hooker.entity.SystemHooker
 import moe.chenxy.miuiextra.hooker.entity.permission.PermissionCountdownRemover
@@ -22,12 +23,18 @@ class HookEntry : XposedModule() {
 
     private val loadedPackages = HashSet<String>(8)
 
+    private companion object {
+        const val TAG = "Art_Chen"
+    }
+
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         XposedRuntime.attach(this)
+        Log.i(TAG, "[HookEntry] loaded, process=${param.processName}, systemServer=${param.isSystemServer}")
     }
 
     override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
         XposedRuntime.attach(this, param.classLoader)
+        Log.i(TAG, "[HookEntry] system_server starting")
         runCatching { SystemHooker.onHook() }
             .onFailure { XposedRuntime.log("[HookEntry] system_server hook failed", it) }
     }
@@ -35,6 +42,7 @@ class HookEntry : XposedModule() {
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
         XposedRuntime.attach(this, param.classLoader)
         val packageName = param.packageName
+        Log.i(TAG, "[HookEntry] package ready: $packageName")
         if (!loadedPackages.add(packageName)) return
         runCatching { dispatch(packageName) }
             .onFailure { XposedRuntime.log("[HookEntry] $packageName hook failed", it) }
