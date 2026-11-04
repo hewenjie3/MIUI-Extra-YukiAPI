@@ -2,13 +2,13 @@ package moe.chenxy.miuiextra.hooker.entity.home
 
 import android.annotation.SuppressLint
 import android.view.Display
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.hooker.entity.MiuiHomeHook
 
 
-object WallpaperZoomOptimizeOS1NewArch : YukiBaseHooker() {
+object WallpaperZoomOptimizeOS1NewArch : BaseHooker() {
     private lateinit var mZoomInSpringForce: Any
     private lateinit var mZoomOutSpringForce: Any
     private lateinit var mSpringAnimation: Any
@@ -40,9 +40,9 @@ object WallpaperZoomOptimizeOS1NewArch : YukiBaseHooker() {
     private fun updateSettings(thiz: Any, isZoomOut: Boolean) {
         var firstInit = false
         if (!this::mZoomInSpringForce.isInitialized) {
-            mZoomInSpringForce = XposedHelpers.getObjectField(thiz, "mZoomInSpringForce")
-            mZoomOutSpringForce = XposedHelpers.getObjectField(thiz, "mZoomOutSpringForce")
-            mSpringAnimation = XposedHelpers.getObjectField(thiz, "mSpringAnimation")
+            mZoomInSpringForce = XposedHelpers.getObjectField(thiz, "mZoomInSpringForce")!!
+            mZoomOutSpringForce = XposedHelpers.getObjectField(thiz, "mZoomOutSpringForce")!!
+            mSpringAnimation = XposedHelpers.getObjectField(thiz, "mSpringAnimation")!!
             firstInit = true
         }
 

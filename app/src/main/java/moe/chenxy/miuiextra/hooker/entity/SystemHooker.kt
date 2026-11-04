@@ -5,23 +5,23 @@ import android.os.Binder
 import android.os.Parcel
 import android.os.VibrationEffect
 import android.view.Display
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.android.IBinderClass
-import com.highcapable.yukihookapi.hook.type.java.BooleanType
-import com.highcapable.yukihookapi.hook.type.java.FloatType
-import com.highcapable.yukihookapi.hook.type.java.IntType
-import com.highcapable.yukihookapi.hook.type.java.LongType
-import com.highcapable.yukihookapi.hook.type.java.StringClass
-import de.robv.android.xposed.XSharedPreferences
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.type.IBinderClass
+import moe.chenxy.miuiextra.xposed.type.BooleanType
+import moe.chenxy.miuiextra.xposed.type.FloatType
+import moe.chenxy.miuiextra.xposed.type.IntType
+import moe.chenxy.miuiextra.xposed.type.LongType
+import moe.chenxy.miuiextra.xposed.type.StringClass
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.BuildConfig
-import moe.chenxy.miuiextra.hooker.entity.SystemHooker.toClass
+import moe.chenxy.miuiextra.xposed.toClass
 import moe.chenxy.miuiextra.hooker.entity.framework.SystemGestureRelayHooker
 import moe.chenxy.miuiextra.hooker.entity.framework.VibratorMapHooker
 import moe.chenxy.miuiextra.utils.ChenUtils
 
-object SystemHooker : YukiBaseHooker() {
+object SystemHooker : BaseHooker() {
     val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
     private val wallpaperZoomPrefs =
         XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_wallpaper_zoom_settings")

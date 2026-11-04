@@ -3,10 +3,10 @@ package moe.chenxy.miuiextra.hooker.entity.permission
 import android.os.CountDownTimer
 import android.os.Handler
 import android.util.Log
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.factory.toClassOrNull
-import de.robv.android.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.toClassOrNull
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
 import moe.chenxy.miuiextra.BuildConfig
 
 /**
@@ -22,7 +22,7 @@ import moe.chenxy.miuiextra.BuildConfig
  *
  * 仅对权限相关倒计时生效，避免误伤锁屏重试、SOS、分辨率切换等倒计时。
  */
-object PermissionCountdownRemover : YukiBaseHooker() {
+object PermissionCountdownRemover : BaseHooker() {
 
     private const val TAG = "ChenPermCd"
 

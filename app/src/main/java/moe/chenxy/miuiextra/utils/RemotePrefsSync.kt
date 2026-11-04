@@ -1,0 +1,85 @@
+package moe.chenxy.miuiextra.utils
+
+import android.content.Context
+import android.content.SharedPreferences
+import android.util.Log
+import io.github.libxposed.service.XposedService
+import io.github.libxposed.service.XposedServiceHelper
+
+/**
+ * 把模块 App 的配置实时镜像到 libxposed 框架的远程 SharedPreferences。
+ *
+ * libxposed API 102 下，被注入进程无法直接读取模块私有目录，
+ * 必须由框架中转；hook 侧通过 `XposedInterface.getRemotePreferences(group)` 读取。
+ *
+ * @author Art_Chen
+ * @since 2026-11-04
+ */
+object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
+
+    private const val TAG = "Art_Chen"
+
+    /** 与 hook 侧读取时使用的 group 名保持一致 */
+    private val GROUPS = arrayOf(
+        "chen_main_settings",
+        "chen_vibrator_settings",
+        "chen_vibrator_effect_settings",
+        "chen_wallpaper_zoom_settings",
+    )
+
+    @Volatile
+    private var service: XposedService? = null
+
+    private var appContext: Context? = null
+
+    @Volatile
+    private var initialized = false
+
+    fun init(context: Context) {
+        if (initialized) return
+        initialized = true
+        appContext = context.applicationContext
+        runCatching { XposedServiceHelper.registerListener(this) }
+            .onFailure { Log.w(TAG, "[RemotePrefs] register service listener failed", it) }
+        GROUPS.forEach { group ->
+            context.getSharedPreferences(group, Context.MODE_PRIVATE)
+                .registerOnSharedPreferenceChangeListener { prefs, _ -> push(group, prefs) }
+        }
+    }
+
+    override fun onServiceBind(service: XposedService) {
+        this.service = service
+        pushAll()
+    }
+
+    override fun onServiceDied(service: XposedService) {
+        if (this.service === service) this.service = null
+    }
+
+    private fun pushAll() {
+        val context = appContext ?: return
+        GROUPS.forEach { group ->
+            push(group, context.getSharedPreferences(group, Context.MODE_PRIVATE))
+        }
+    }
+
+    private fun push(group: String, prefs: SharedPreferences) {
+        val service = service ?: return
+        val values = prefs.all
+        if (values.isEmpty()) return
+        runCatching {
+            val editor = service.getRemotePreferences(group).edit()
+            values.forEach { (key, value) ->
+                when (value) {
+                    is Boolean -> editor.putBoolean(key, value)
+                    is Int -> editor.putInt(key, value)
+                    is Long -> editor.putLong(key, value)
+                    is Float -> editor.putFloat(key, value)
+                    is String -> editor.putString(key, value)
+                    is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+                }
+            }
+            editor.commit()
+        }.onFailure { Log.w(TAG, "[RemotePrefs] sync $group failed", it) }
+    }
+}

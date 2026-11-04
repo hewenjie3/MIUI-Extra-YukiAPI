@@ -1,40 +1,55 @@
 package moe.chenxy.miuiextra.hooker
 
-import com.highcapable.yukihookapi.YukiHookAPI
-import com.highcapable.yukihookapi.YukiHookAPI.configs
-import com.highcapable.yukihookapi.annotation.xposed.InjectYukiHookWithXposed
-import com.highcapable.yukihookapi.hook.xposed.proxy.IYukiHookXposedInit
-import de.robv.android.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.BuildConfig
+import io.github.libxposed.api.XposedModule
+import io.github.libxposed.api.XposedModuleInterface
 import moe.chenxy.miuiextra.hooker.entity.MiuiHomeHook
 import moe.chenxy.miuiextra.hooker.entity.SystemHooker
 import moe.chenxy.miuiextra.hooker.entity.permission.PermissionCountdownRemover
 import moe.chenxy.miuiextra.hooker.entity.systemui.SystemUIMainHooker
 import moe.chenxy.miuiextra.hooker.entity.theme.PersonalAssistantThemeHooker
 import moe.chenxy.miuiextra.hooker.entity.theme.ThemeManagerEnhanceHooker
+import moe.chenxy.miuiextra.xposed.XposedRuntime
 
-@InjectYukiHookWithXposed
-object HookEntry : IYukiHookXposedInit {
-    private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
+/**
+ * libxposed API 102 模块入口。
+ *
+ * 注意：不要在构造函数中执行任何 hook，必须等待 [onModuleLoaded] 之后框架完成挂载。
+ *
+ * @author Art_Chen
+ * @since 2026-11-04
+ */
+class HookEntry : XposedModule() {
 
-    override fun onHook() = YukiHookAPI.encase {
-        mainPrefs.reload()
-        loadSystem(SystemHooker)
-        loadApp("com.android.systemui", SystemUIMainHooker)
-        // launcher 侧转发 NavStubView 手势事件流，修复 app 内折线手势跟手断流
-        loadApp("com.miui.home", MiuiHomeHook)
-        // 主题破解：DRM 校验绕过见 ThemeDrmBypass，
-        // system / home 侧分别在 SystemHooker / MiuiHomeHook 内挂载
-        loadApp("com.android.thememanager", ThemeManagerEnhanceHooker)
-        loadApp("com.miui.personalassistant", PersonalAssistantThemeHooker)
-        // 去掉权限确认弹窗的读秒（无障碍 / 通知使用权 / 隐私授权等）
-        loadApp("com.miui.securitycenter", PermissionCountdownRemover)
-        loadApp("com.android.settings", PermissionCountdownRemover)
-        loadApp("com.android.permissioncontroller", PermissionCountdownRemover)
-        loadApp("com.xiaomi.misettings", PermissionCountdownRemover)
+    private val loadedPackages = HashSet<String>(8)
+
+    override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
+        XposedRuntime.attach(this)
     }
 
-    override fun onInit() = configs {
-        isDebug = false
+    override fun onSystemServerStarting(param: XposedModuleInterface.SystemServerStartingParam) {
+        XposedRuntime.attach(this, param.classLoader)
+        runCatching { SystemHooker.onHook() }
+            .onFailure { XposedRuntime.log("[HookEntry] system_server hook failed", it) }
+    }
+
+    override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
+        XposedRuntime.attach(this, param.classLoader)
+        val packageName = param.packageName
+        if (!loadedPackages.add(packageName)) return
+        runCatching { dispatch(packageName) }
+            .onFailure { XposedRuntime.log("[HookEntry] $packageName hook failed", it) }
+    }
+
+    private fun dispatch(packageName: String) {
+        when (packageName) {
+            "com.android.systemui" -> SystemUIMainHooker.onHook()
+            "com.miui.home" -> MiuiHomeHook.onHook()
+            "com.android.thememanager" -> ThemeManagerEnhanceHooker.onHook()
+            "com.miui.personalassistant" -> PersonalAssistantThemeHooker.onHook()
+            "com.miui.securitycenter",
+            "com.android.settings",
+            "com.android.permissioncontroller",
+            "com.xiaomi.misettings" -> PermissionCountdownRemover.onHook()
+        }
     }
 }

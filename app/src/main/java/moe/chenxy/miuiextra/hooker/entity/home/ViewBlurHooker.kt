@@ -3,13 +3,13 @@ package moe.chenxy.miuiextra.hooker.entity.home
 import android.content.Context
 import android.content.Intent
 import android.view.View
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.android.ViewClass
-import com.highcapable.yukihookapi.hook.type.java.IntType
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.type.ViewClass
+import moe.chenxy.miuiextra.xposed.type.IntType
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 
-object ViewBlurHooker : YukiBaseHooker() {
+object ViewBlurHooker : BaseHooker() {
     override fun onHook() {
         var launcherBlurActivated = false
 

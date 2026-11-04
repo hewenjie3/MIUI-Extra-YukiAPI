@@ -12,9 +12,9 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.InputEvent
 import android.view.MotionEvent
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.hooker.entity.systemui.HomeHandleAnimatorHooker.appContext
-import moe.chenxy.miuiextra.hooker.entity.systemui.HomeHandleAnimatorHooker.toClass
+import moe.chenxy.miuiextra.xposed.toClass
 import moe.chenxy.miuiextra.utils.ChenUtils
 import java.lang.reflect.Proxy
 

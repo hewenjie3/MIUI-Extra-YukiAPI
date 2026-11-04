@@ -3,8 +3,8 @@ package moe.chenxy.miuiextra.hooker.entity.systemui
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
 
 /**
  * 捕获 HyperOS4 SystemUI 插件(miui.systemui.plugin)的 ClassLoader，并在其中安装插件侧 Hook。
@@ -25,7 +25,7 @@ import com.highcapable.yukihookapi.hook.factory.method
  * @author Chen
  * @since 2026-10-23
  */
-object SystemUIPluginHook : YukiBaseHooker() {
+object SystemUIPluginHook : BaseHooker() {
 
     private const val TAG = "Art_Chen"
 

@@ -1,17 +1,17 @@
 package moe.chenxy.miuiextra.hooker.entity.framework
 
 import android.os.VibrationEffect
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.java.FloatType
-import com.highcapable.yukihookapi.hook.type.java.LongType
-import de.robv.android.xposed.XSharedPreferences
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.type.FloatType
+import moe.chenxy.miuiextra.xposed.type.LongType
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.hooker.entity.SystemHooker
 import moe.chenxy.miuiextra.utils.ChenUtils
 
-object VibratorMapHooker : YukiBaseHooker(){
+object VibratorMapHooker : BaseHooker(){
     private val vibratorPrefs =
         XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_vibrator_settings")
     private val vibratorEffectPrefs =
@@ -138,12 +138,14 @@ object VibratorMapHooker : YukiBaseHooker(){
                     val mappedId = mapMillisRangeToID(millis)
                     if (mappedId != -1L) {
                         val halVibrator = XposedHelpers.getObjectField(this.instance, "vibrator")
-                        val vibration = XposedHelpers.callMethod(this.instance, "getVibration")
-                        val vibrationId = XposedHelpers.getLongField(vibration, "id")
-                        // stepId 取 0，与旧路径 legacy 分支保持一致
-                        val strength = getRemapStrength()
-                        vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
-                        this.result = 0L
+                        if (halVibrator != null) {
+                            val vibration = XposedHelpers.callMethod(this.instance, "getVibration")
+                            val vibrationId = XposedHelpers.getLongField(vibration, "id")
+                            // stepId 取 0，与旧路径 legacy 分支保持一致
+                            val strength = getRemapStrength()
+                            vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
+                            this.result = 0L
+                        }
                     }
                 }
             }
@@ -356,7 +358,7 @@ object VibratorMapHooker : YukiBaseHooker(){
         val nativeWrapper: Any = XposedHelpers.getObjectField(
             thiz,
             "mNativeWrapper"
-        )
+        )!!
 
         // HyperOS4(Android17) 的 NativeWrapper#perform 新增了 stepId 参数：
         // 新签名 perform(long, long, long, long)，旧签名 perform(long, long, long)，此处自适应

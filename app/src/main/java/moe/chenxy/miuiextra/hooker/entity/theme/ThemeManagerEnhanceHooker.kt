@@ -4,12 +4,13 @@ import android.content.Intent
 import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.toClass
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XC_MethodReplacement
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.toClass
+import moe.chenxy.miuiextra.xposed.MethodHookParam
+import moe.chenxy.miuiextra.xposed.XC_MethodHook
+import moe.chenxy.miuiextra.xposed.XC_MethodReplacement
+import moe.chenxy.miuiextra.xposed.XposedBridge
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
 import moe.chenxy.miuiextra.BuildConfig
 import java.io.File
 
@@ -24,7 +25,7 @@ import java.io.File
  * Author: Art_Chen
  * Date: 2026-10-22
  */
-object ThemeManagerEnhanceHooker : YukiBaseHooker() {
+object ThemeManagerEnhanceHooker : BaseHooker() {
 
     private const val TAG = "Art_Chen"
     private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
@@ -135,7 +136,7 @@ object ThemeManagerEnhanceHooker : YukiBaseHooker() {
                         runCatching {
                             // 优先从构造参数中取 Resource，兼容字段名混淆变化
                             val resource = param.args.firstOrNull { it != null && resourceClass.isInstance(it) }
-                                ?: param.thisObject.javaClass.declaredFields
+                                ?: param.thisObject!!.javaClass.declaredFields
                                     .firstOrNull { it.type == resourceClass }
                                     ?.let { field ->
                                         field.isAccessible = true

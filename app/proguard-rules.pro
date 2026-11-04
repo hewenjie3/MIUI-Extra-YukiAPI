@@ -30,3 +30,8 @@
 -allowaccessmodification
 -overloadaggressively
 -renamesourcefileattribute SourceFile
+
+# libxposed 通过 META-INF/xposed/java_init.list 按全限定名实例化入口，禁止混淆/重打包
+-keep public class moe.chenxy.miuiextra.hooker.HookEntry {
+    public <init>();
+}

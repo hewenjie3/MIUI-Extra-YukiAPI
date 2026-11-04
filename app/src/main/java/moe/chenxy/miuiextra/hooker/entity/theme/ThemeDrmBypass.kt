@@ -1,10 +1,11 @@
 package moe.chenxy.miuiextra.hooker.entity.theme
 
 import android.util.Log
-import de.robv.android.xposed.XC_MethodHook
-import de.robv.android.xposed.XC_MethodReplacement
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.MethodHookParam
+import moe.chenxy.miuiextra.xposed.XC_MethodHook
+import moe.chenxy.miuiextra.xposed.XC_MethodReplacement
+import moe.chenxy.miuiextra.xposed.XposedBridge
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 
 /**
  * 主题 DRM 校验绕过（整合自 WhatIsThis 模块，适配 HyperOS4 全系版本）。

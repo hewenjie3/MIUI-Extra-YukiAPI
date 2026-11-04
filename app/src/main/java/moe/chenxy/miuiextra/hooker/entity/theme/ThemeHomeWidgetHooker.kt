@@ -1,11 +1,11 @@
 package moe.chenxy.miuiextra.hooker.entity.theme
 
 import android.util.Log
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.toClass
-import de.robv.android.xposed.XC_MethodReplacement
-import de.robv.android.xposed.XposedBridge
-import de.robv.android.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.toClass
+import moe.chenxy.miuiextra.xposed.XC_MethodReplacement
+import moe.chenxy.miuiextra.xposed.XposedBridge
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
 import moe.chenxy.miuiextra.BuildConfig
 
 /**
@@ -18,7 +18,7 @@ import moe.chenxy.miuiextra.BuildConfig
  * Author: Art_Chen
  * Date: 2026-10-22
  */
-object ThemeHomeWidgetHooker : YukiBaseHooker() {
+object ThemeHomeWidgetHooker : BaseHooker() {
 
     private const val TAG = "Art_Chen"
 

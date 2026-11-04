@@ -1,11 +1,11 @@
 package moe.chenxy.miuiextra.hooker.entity.systemui
 
 import android.util.Log
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import de.robv.android.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
 import moe.chenxy.miuiextra.BuildConfig
 
-object SystemUIMainHooker : YukiBaseHooker() {
+object SystemUIMainHooker : BaseHooker() {
     override fun onHook() {
         val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
         mainPrefs.reload()

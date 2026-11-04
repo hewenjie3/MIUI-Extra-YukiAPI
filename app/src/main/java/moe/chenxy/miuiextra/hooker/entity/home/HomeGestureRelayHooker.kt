@@ -9,9 +9,9 @@ import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
 import android.view.MotionEvent
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.android.MotionEventClass
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.type.MotionEventClass
 
 /**
  * 手势条事件中继 Hooker（launcher 端，运行于 com.miui.home 进程）。
@@ -34,7 +34,7 @@ import com.highcapable.yukihookapi.hook.type.android.MotionEventClass
  * @author Art_Chen
  * @since 2026-10-20
  */
-object HomeGestureRelayHooker : YukiBaseHooker() {
+object HomeGestureRelayHooker : BaseHooker() {
 
     private const val TAG = "Art_Chen"
 

@@ -1,7 +1,6 @@
 [versions]
 agp = "8.7.2"
 kotlin = "2.0.21"
-ksp = "2.0.21-1.0.28"
 coordinatorlayout = "1.2.0"
 coreKtx = "1.15.0"
 material = "1.12.0"
@@ -16,8 +15,7 @@ rikkaxRecyclerviewKtx = "1.3.2"
 rikkaxBorderview = "1.1.0"
 rikkaxMainswitchbar = "1.1.0"
 rikkaxLayoutinflater = "1.3.0"
-xposedApi = "82"
-yukihookApi = "1.2.1"
+xposedApi = "102.0.0"
 # MODIFIED: 引入 Jetpack Compose 用于重做设置界面
 composeBom = "2024.10.01"
 activityCompose = "1.9.3"
@@ -27,7 +25,6 @@ agp-app = { id = "com.android.application", version.ref = "agp" }
 agp-lib = { id = "com.android.library", version.ref = "agp" }
 kotlin = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }
-ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
 lsplugin-apksign = { id = "org.lsposed.lsplugin.apksign", version = "1.4" }
 lsplugin-resopt = { id = "org.lsposed.lsplugin.resopt", version = "1.6" }
 
@@ -46,9 +43,8 @@ rikkaxRecyclerviewKtx = { group = "dev.rikka.rikkax.recyclerview", name = "recyc
 rikkaxBorderview = { group = "dev.rikka.rikkax.widget", name = "borderview", version.ref = "rikkaxBorderview" }
 rikkaxMainswitchbar = { group = "dev.rikka.rikkax.widget", name = "mainswitchbar", version.ref = "rikkaxMainswitchbar" }
 rikkaxLayoutinflater = { group = "dev.rikka.rikkax.layoutinflater", name = "layoutinflater", version.ref = "rikkaxLayoutinflater" }
-xposedApi = { group = "de.robv.android.xposed", name = "api", version.ref = "xposedApi" }
-yukihookApi = { group = "com.highcapable.yukihookapi", name = "api", version.ref = "yukihookApi" }
-yukihookKsp = { group = "com.highcapable.yukihookapi", name = "ksp-xposed", version.ref = "yukihookApi" }
+xposedApi = { group = "io.github.libxposed", name = "api", version.ref = "xposedApi" }
+xposedService = { group = "io.github.libxposed", name = "service", version.ref = "xposedApi" }
 # MODIFIED: Compose 依赖（由 BOM 统一版本）
 composeBom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
 composeUi = { group = "androidx.compose.ui", name = "ui" }

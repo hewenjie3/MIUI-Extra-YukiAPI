@@ -13,10 +13,10 @@ import android.util.Log
 import android.view.View
 import android.view.animation.PathInterpolator
 import android.widget.SeekBar
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import de.robv.android.xposed.XSharedPreferences
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import java.util.WeakHashMap
@@ -39,7 +39,7 @@ import kotlin.math.absoluteValue
  * @author Chen
  * @since 2026-10-23
  */
-object ChenVolumePanelAnimator : YukiBaseHooker() {
+object ChenVolumePanelAnimator : BaseHooker() {
 
     private const val TAG = "Art_Chen"
     private const val PREFS_NAME = "chen_main_settings"

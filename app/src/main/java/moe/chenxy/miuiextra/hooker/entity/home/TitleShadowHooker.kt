@@ -5,13 +5,13 @@ import android.widget.TextView
 import androidx.core.graphics.blue
 import androidx.core.graphics.green
 import androidx.core.graphics.red
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.android.ContextClass
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.type.ContextClass
 import moe.chenxy.miuiextra.hooker.entity.MiuiHomeHook.mainPrefs
 import kotlin.math.abs
 
-object TitleShadowHooker : YukiBaseHooker() {
+object TitleShadowHooker : BaseHooker() {
     override fun onHook() {
         val enableShadow = mainPrefs.getBoolean("disable_wallpaper_auto_darken", false) && mainPrefs.getBoolean("enable_home_text_shadow", false)
         "com.miui.home.launcher.DeviceConfig".toClass().apply {

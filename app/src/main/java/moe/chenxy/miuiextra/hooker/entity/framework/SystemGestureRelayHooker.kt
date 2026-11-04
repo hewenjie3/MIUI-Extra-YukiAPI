@@ -9,14 +9,14 @@ import android.os.IBinder
 import android.os.Parcel
 import android.view.InputDevice
 import android.view.MotionEvent
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.constructor
-import com.highcapable.yukihookapi.hook.factory.method
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.constructor
+import moe.chenxy.miuiextra.xposed.method
 import android.util.Log
-import com.highcapable.yukihookapi.hook.type.android.ContextClass
-import com.highcapable.yukihookapi.hook.type.android.MotionEventClass
-import de.robv.android.xposed.XposedHelpers
-import moe.chenxy.miuiextra.hooker.entity.framework.SystemGestureRelayHooker.toClass
+import moe.chenxy.miuiextra.xposed.type.ContextClass
+import moe.chenxy.miuiextra.xposed.type.MotionEventClass
+import moe.chenxy.miuiextra.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.toClass
 
 /**
  * 手势事件中继 Hooker（system_server 端）。
@@ -41,7 +41,7 @@ import moe.chenxy.miuiextra.hooker.entity.framework.SystemGestureRelayHooker.toC
  * @author Art_Chen
  * @since 2026-10-20
  */
-object SystemGestureRelayHooker : YukiBaseHooker() {
+object SystemGestureRelayHooker : BaseHooker() {
 
     private const val TAG = "Art_Chen"
 

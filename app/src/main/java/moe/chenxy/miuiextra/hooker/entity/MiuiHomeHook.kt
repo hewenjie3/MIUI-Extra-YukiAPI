@@ -1,13 +1,13 @@
 package moe.chenxy.miuiextra.hooker.entity
 
 import android.view.View
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.type.android.ViewClass
-import com.highcapable.yukihookapi.hook.type.java.FloatType
-import com.highcapable.yukihookapi.hook.type.java.IntType
-import de.robv.android.xposed.XSharedPreferences
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.type.ViewClass
+import moe.chenxy.miuiextra.xposed.type.FloatType
+import moe.chenxy.miuiextra.xposed.type.IntType
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.hooker.entity.home.AnimationEnhanceHooker
 import moe.chenxy.miuiextra.hooker.entity.home.TitleShadowHooker
@@ -15,7 +15,7 @@ import moe.chenxy.miuiextra.hooker.entity.home.ViewBlurHooker
 import moe.chenxy.miuiextra.hooker.entity.home.WallpaperZoomOptimizeOS1NewArch
 
 
-object MiuiHomeHook : YukiBaseHooker() {
+object MiuiHomeHook : BaseHooker() {
     val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
     val zoomPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_wallpaper_zoom_settings")
 

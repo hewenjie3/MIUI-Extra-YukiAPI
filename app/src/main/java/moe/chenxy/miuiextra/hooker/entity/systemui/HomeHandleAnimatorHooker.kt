@@ -30,19 +30,19 @@ import android.widget.Toast
 import androidx.core.graphics.blue
 import androidx.core.graphics.green
 import androidx.core.graphics.red
-import com.highcapable.yukihookapi.hook.entity.YukiBaseHooker
-import com.highcapable.yukihookapi.hook.factory.constructor
-import com.highcapable.yukihookapi.hook.factory.method
-import com.highcapable.yukihookapi.hook.factory.toClassOrNull
-import com.highcapable.yukihookapi.hook.type.android.AttributeSetClass
-import com.highcapable.yukihookapi.hook.type.android.ContextClass
-import com.highcapable.yukihookapi.hook.type.android.LayoutInflaterClass
-import com.highcapable.yukihookapi.hook.type.android.ViewGroupClass
-import com.highcapable.yukihookapi.hook.type.java.FloatType
-import com.highcapable.yukihookapi.hook.type.java.IntType
-import com.highcapable.yukihookapi.hook.type.java.StringClass
-import de.robv.android.xposed.XSharedPreferences
-import de.robv.android.xposed.XposedHelpers
+import moe.chenxy.miuiextra.xposed.BaseHooker
+import moe.chenxy.miuiextra.xposed.constructor
+import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.toClassOrNull
+import moe.chenxy.miuiextra.xposed.type.AttributeSetClass
+import moe.chenxy.miuiextra.xposed.type.ContextClass
+import moe.chenxy.miuiextra.xposed.type.LayoutInflaterClass
+import moe.chenxy.miuiextra.xposed.type.ViewGroupClass
+import moe.chenxy.miuiextra.xposed.type.FloatType
+import moe.chenxy.miuiextra.xposed.type.IntType
+import moe.chenxy.miuiextra.xposed.type.StringClass
+import moe.chenxy.miuiextra.xposed.XSharedPreferences
+import moe.chenxy.miuiextra.xposed.XposedHelpers
 import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.clearMiBackgroundBlendColorCompat
@@ -58,7 +58,7 @@ import moe.chenxy.miuiextra.utils.ChenUtils
 import kotlin.math.abs
 
 
-object HomeHandleAnimatorHooker : YukiBaseHooker() {
+object HomeHandleAnimatorHooker : BaseHooker() {
     private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
 
     // 系统 notification_glass_params_normal（42 项），柔光玻璃的标准参数
