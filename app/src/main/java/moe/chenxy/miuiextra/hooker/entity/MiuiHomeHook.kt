@@ -10,12 +10,9 @@ import de.robv.android.xposed.XSharedPreferences
 import de.robv.android.xposed.XposedHelpers
 import moe.chenxy.miuiextra.BuildConfig
 import moe.chenxy.miuiextra.hooker.entity.home.AnimationEnhanceHooker
-import moe.chenxy.miuiextra.hooker.entity.home.IconLaunchAnimHooker
 import moe.chenxy.miuiextra.hooker.entity.home.TitleShadowHooker
 import moe.chenxy.miuiextra.hooker.entity.home.ViewBlurHooker
-import moe.chenxy.miuiextra.hooker.entity.home.WallpaperZoomOptimizeLegacy
 import moe.chenxy.miuiextra.hooker.entity.home.WallpaperZoomOptimizeOS1NewArch
-import moe.chenxy.miuiextra.utils.ChenUtils
 
 
 object MiuiHomeHook : YukiBaseHooker() {
@@ -30,23 +27,11 @@ object MiuiHomeHook : YukiBaseHooker() {
     override fun onHook() {
         mainPrefs.reload()
         if (mainPrefs.getBoolean("miui_home_anim_enhance", false)) {
-            // MiuiHome is no needed hack this on U
-            if (!ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)) {
-                loadHooker(IconLaunchAnimHooker)
-            } else {
-                // Above U use new Enhancer
-                loadHooker(AnimationEnhanceHooker)
-            }
+            loadHooker(AnimationEnhanceHooker)
         }
 
-
         if (zoomPrefs.getBoolean("enable_wallpaper_zoom_optimize", false)) {
-            val wallpaperElem = "com.miui.home.recents.anim.WallpaperElement".toClassOrNull()
-            if (wallpaperElem != null) {
-                loadHooker(WallpaperZoomOptimizeOS1NewArch)
-            } else {
-                loadHooker(WallpaperZoomOptimizeLegacy)
-            }
+            loadHooker(WallpaperZoomOptimizeOS1NewArch)
         }
 
         loadHooker(ViewBlurHooker)
