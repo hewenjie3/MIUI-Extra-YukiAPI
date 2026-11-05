@@ -28,22 +28,14 @@ import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.graphics.blue
+import android.util.AttributeSet
+import android.view.LayoutInflater
+import android.view.ViewGroup
 import androidx.core.graphics.green
 import androidx.core.graphics.red
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.constructor
-import moe.chenxy.miuiextra.xposed.method
-import moe.chenxy.miuiextra.xposed.toClassOrNull
-import moe.chenxy.miuiextra.xposed.type.AttributeSetClass
-import moe.chenxy.miuiextra.xposed.type.ContextClass
-import moe.chenxy.miuiextra.xposed.type.LayoutInflaterClass
-import moe.chenxy.miuiextra.xposed.type.ViewGroupClass
-import moe.chenxy.miuiextra.xposed.type.FloatType
-import moe.chenxy.miuiextra.xposed.type.IntType
-import moe.chenxy.miuiextra.xposed.type.StringClass
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.xposed.XposedHelpers
-import moe.chenxy.miuiextra.BuildConfig
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.clearMiBackgroundBlendColorCompat
 import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.getPassWindowBlurEnabled
@@ -58,8 +50,17 @@ import moe.chenxy.miuiextra.utils.ChenUtils
 import kotlin.math.abs
 
 
-object HomeHandleAnimatorHooker : BaseHooker() {
-    private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
+object HomeHandleAnimatorHooker {
+    /** libxposed 远程配置只读视图，框架实时同步 App 侧写入 */
+    private class Prefs(private val group: String) {
+        private val sp get() = XposedRuntime.remotePreferences(group)
+
+        fun getBoolean(key: String, def: Boolean): Boolean = sp?.getBoolean(key, def) ?: def
+
+        fun getInt(key: String, def: Int): Int = sp?.getInt(key, def) ?: def
+    }
+
+    private val mainPrefs = Prefs("chen_main_settings")
 
     // 系统 notification_glass_params_normal（42 项），柔光玻璃的标准参数
     private val GLASS_PARAMS = floatArrayOf(
@@ -117,7 +118,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
     private lateinit var onHomeSettings: HomeHandleSettings
 
     @SuppressLint("DiscouragedApi")
-    override fun onHook() {
+    fun onHook() {
         val isAboveU = ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)
         var mContext: Context? = null
         var mHandler: Handler? = null
@@ -169,7 +170,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
         var glassDirty = false
         var glassLiveSyncRegistered = false
 
-        /** 从 XSharedPreferences 读取全部玻璃参数 */
+        /** 从 libxposed 远程配置读取全部玻璃参数 */
         fun readGlassPrefs() {
             useGlass = mainPrefs.getBoolean("chen_home_handle_glass", false)
             glassFillAlpha = mainPrefs.getInt("chen_glass_fill_alpha", 20).coerceIn(0, 100)
@@ -222,7 +223,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                     mHomeHandle.setMiViewMaterialTypeCompat(1)
                     mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
                     // 自适应半透明玻璃：沿用系统根据当前底色算出的颜色，只压低不透明度。
-                    val paint = XposedHelpers.getObjectField(mHomeHandle, "mPaint") as? Paint
+                    val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint
                     if (paint != null) {
                         if (origPaintAlpha < 0) origPaintAlpha = paint.alpha
                         if (origPaintColor < 0) origPaintColor = paint.color
@@ -245,7 +246,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                     mHomeHandle.clearMiBackgroundBlendColorCompat()
                     mHomeHandle.setMiGlassCompat(EMPTY_GLASS_PARAMS)
                     mHomeHandle.setMiViewMaterialTypeCompat(0)
-                    val paint = XposedHelpers.getObjectField(mHomeHandle, "mPaint") as? Paint
+                    val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint
                     if (paint != null) {
                         if (origPaintColor >= 0) paint.color = origPaintColor
                         if (origPaintAlpha >= 0) paint.alpha = origPaintAlpha
@@ -319,20 +320,18 @@ object HomeHandleAnimatorHooker : BaseHooker() {
             }.onFailure { Log.w("Art_Chen", "[HH] register glass live sync failed: $it") }
         }
 
-        fun updateSettings(force: Boolean = false) {
-            if (force || mainPrefs.hasFileChanged()) {
-                mainPrefs.reload()
-                normalSettings = getSetting(EventType.NORMAL)
-                pressedSettings = getSetting(EventType.PRESSED)
-                onHomeSettings = getSetting(EventType.HOME)
+        fun updateSettings() {
+            // 远程配置由框架实时同步，每次调用都读取最新值
+            normalSettings = getSetting(EventType.NORMAL)
+            pressedSettings = getSetting(EventType.PRESSED)
+            onHomeSettings = getSetting(EventType.HOME)
 
-                disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
-                followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
-                followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
-                readGlassPrefs()
-                glassDirty = true
-                applyGlassStyle()
-            }
+            disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
+            followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
+            followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
+            readGlassPrefs()
+            glassDirty = true
+            applyGlassStyle()
         }
 
         fun animateZoomTo(scaleX: Float, scaleY: Float, duration: Long) {
@@ -425,7 +424,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
 
         fun setDarkIntensity(f: Float) {
             if (mNavigationHandle != null) {
-                XposedHelpers.callMethod(mNavigationHandle, "setDarkIntensity", f)
+                Reflect.callMethod(mNavigationHandle, "setDarkIntensity", f)
             }
         }
 
@@ -688,33 +687,40 @@ object HomeHandleAnimatorHooker : BaseHooker() {
 
         // Hooks
         // HyperOS4(Android17) 导航栏实现类迁至 navigationbar.views 子包（签名不变）
-        "com.android.systemui.navigationbar.views.NavigationBarInflaterView".toClassOrNull()?.apply {
+        val inflaterClass = Reflect.loadClassOrNull(
+            "com.android.systemui.navigationbar.views.NavigationBarInflaterView"
+        )
+        if (inflaterClass != null) {
             if (!isAboveU) {
-                method {
-                    name = "createView"
-                    param(StringClass, ViewGroupClass, LayoutInflaterClass)
-                }.hook {
-                    after {
-                        val str = this.args[0] as String
-                        if ("home_handle" == extractButton(str)) {
-                            mHomeHandleId = (this.result as View).id
-                        }
+                val createView = Reflect.findMethod(
+                    inflaterClass!!, "createView",
+                    parameterTypes = arrayOf<Class<*>>(
+                        String::class.java, ViewGroup::class.java, LayoutInflater::class.java
+                    )
+                )
+                createView.intercept { chain ->
+                    val result = chain.proceed()
+                    val str = chain.args[0] as String
+                    if ("home_handle" == extractButton(str)) {
+                        mHomeHandleId = (result as View).id
                     }
+                    result
                 }
             }
 
-            constructor {
-                param(ContextClass, AttributeSetClass)
-            }.hook {
-                after {
-                    // 该 Hook 在 SystemUI 启动构造 NavigationBarInflaterView 时执行，
-                    // 一旦抛异常会导致 SystemUI 启动崩溃循环（表现为间歇性熄屏回锁屏），故整体容错。
-                    try {
-                    mContext = this.args[0] as Context
+            val constructor = Reflect.findConstructor(
+                inflaterClass, Context::class.java, AttributeSet::class.java
+            )
+            constructor.intercept { chain ->
+                val result = chain.proceed()
+                // 该 Hook 在 SystemUI 启动构造 NavigationBarInflaterView 时执行，
+                // 一旦抛异常会导致 SystemUI 启动崩溃循环（表现为间歇性熄屏回锁屏），故整体容错。
+                try {
+                    mContext = chain.args[0] as Context
                     mHandler = Handler(Looper.getMainLooper())
 
-                    appClassLoader?.let { runCatching { ChenInputEventDispatcher.init(mContext!!, it) } }
-                    updateSettings(true)
+                    runCatching { ChenInputEventDispatcher.init(mContext!!, XposedRuntime.loader()) }
+                    updateSettings()
                     mContext?.let { registerGlassLiveSync(it) }
 
                     if (ChenInputEventDispatcher.isInited()) {
@@ -734,38 +740,42 @@ object HomeHandleAnimatorHooker : BaseHooker() {
 
                     val eventFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
                     mContext!!.registerReceiver(eventListener, eventFilter)
-                    } catch (t: Throwable) {
-                        Log.e("Art_Chen", "[HomeHandleAnimatorHooker] NavigationBarInflaterView ctor hook failed: $t")
-                    }
+                } catch (t: Throwable) {
+                    Log.e("Art_Chen", "[HomeHandleAnimatorHooker] NavigationBarInflaterView ctor hook failed: $t")
                 }
+                result
             }
 
-            method {
-                name = "inflateLayout"
-                param(StringClass)
-            }.hook {
-                after {
-                  // MODIFIED: 容错包裹，避免 inflate 阶段异常拖垮 SystemUI
-                  try {
+            val inflateLayout = Reflect.findMethod(
+                inflaterClass, "inflateLayout", parameterTypes = arrayOf(String::class.java)
+            )
+            inflateLayout.intercept { chain ->
+                val result = chain.proceed()
+                // MODIFIED: 容错包裹，避免 inflate 阶段异常拖垮 SystemUI
+                try {
                     // init home handle status
                     val mHorizontal =
-                        XposedHelpers.getObjectField(this.instance, "mHorizontal") as FrameLayout
+                        Reflect.getObjectField(chain.thisObject, "mHorizontal") as FrameLayout
                     if (isAboveU && mHomeHandleId == -1) {
-                        mHomeHandleId =
-                            appResources!!.getIdentifier("home_handle", "id", appContext?.packageName)
+                        mHomeHandleId = mContext!!.resources.getIdentifier(
+                            "home_handle", "id", mContext?.packageName
+                        )
                     }
 
                     mHomeHandle = mHorizontal.findViewById(mHomeHandleId)
 
-                    if (XposedHelpers.getIntField(this.instance, "mNavBarMode") != 2) {
+                    if (Reflect.getIntField(chain.thisObject, "mNavBarMode") != 2) {
                         // Not supported. set mHomeHandle to stub view to prevent crash
                         mHomeHandle = TextView(mContext)
-                        Toast.makeText(mContext, "MIUI Extra: Please disable Home Handle Anim on Virtual Key Mode !! * 3", Toast.LENGTH_LONG).show()
+                        Toast.makeText(
+                            mContext,
+                            "MIUI Extra: Please disable Home Handle Anim on Virtual Key Mode !! * 3",
+                            Toast.LENGTH_LONG
+                        ).show()
                     }
                     homeHandleReady = true
 
                     // Let's Animate to our preset value
-                    mainPrefs.reload()
                     normalSettings = getSetting(EventType.NORMAL)
                     pressedSettings = getSetting(EventType.PRESSED)
                     onHomeSettings = getSetting(EventType.HOME)
@@ -777,36 +787,43 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                         applyGlassStyle()
                         opacityHomeHandle(EventType.NORMAL)
                         animateHomeHandleXYToNormal(EventType.NORMAL)
-                        animateZoomTo(normalSettings.scaleX, normalSettings.scaleY, normalSettings.scaleAnimDuration)
+                        animateZoomTo(
+                            normalSettings.scaleX,
+                            normalSettings.scaleY,
+                            normalSettings.scaleAnimDuration
+                        )
                     }
-                  } catch (t: Throwable) {
-                      Log.e("Art_Chen", "[HomeHandleAnimatorHooker] inflateLayout hook failed: $t")
-                  }
+                } catch (t: Throwable) {
+                    Log.e("Art_Chen", "[HomeHandleAnimatorHooker] inflateLayout hook failed: $t")
                 }
+                result
             }
         }
 
         // MODIFIED: HyperOS4(Android17) NavigationBar 迁至 navigationbar.views 子包；
         //  getBarLayoutParamsForRotation / repositionNavigationBar / setWindowState 与 mNavBarMode /
         //  mShowOrientedHandleForImmersiveMode 字段均保持不变
-        "com.android.systemui.navigationbar.views.NavigationBar".toClassOrNull()?.apply {
-            method {
-                name = "getBarLayoutParamsForRotation"
-                param(IntType)
-            }.hook {
-                after {
-                  // 容错包裹
-                  try {
-                    val orientationFor = this.args[0] as Int
-                    val isTurboMode =
-                        mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
+        val navigationBarClass = Reflect.loadClassOrNull(
+            "com.android.systemui.navigationbar.views.NavigationBar"
+        )
+        if (navigationBarClass != null) {
+            val getBarLayoutParams = Reflect.findMethod(
+                navigationBarClass, "getBarLayoutParamsForRotation",
+                parameterTypes = arrayOf(Int::class.javaPrimitiveType!!)
+            )
+            getBarLayoutParams.intercept { chain ->
+                val result = chain.proceed()
+                // 容错包裹
+                try {
+                    val orientationFor = chain.args[0] as Int
+                    val isTurboMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
 
-                    val lp = this.result as WindowManager.LayoutParams
-                    if (XposedHelpers.getIntField(this.instance, "mNavBarMode") != 2) {
+                    val lp = result as WindowManager.LayoutParams
+                    if (Reflect.getIntField(chain.thisObject, "mNavBarMode") != 2) {
                         if (origBarHeight > 0) {
                             lp.height = origBarHeight
                         }
-                        return@after
+                        return@intercept result
                     }
 
 
@@ -822,8 +839,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                     // 取较大值作为额外高度，跟手关闭且非 Turbo 时保持系统原始高度；
                     // insets 逻辑不受影响，窗口 touchable region 为空不遮挡应用触摸
                     if (orientationFor == 0) {
-                        val followEnabledNow =
-                            mainPrefs.getBoolean("home_handle_follow_enabled", true)
+                        val followEnabledNow = mainPrefs.getBoolean("home_handle_follow_enabled", true)
                         val followMaxNow = mainPrefs.getInt("home_handle_follow_max", 160)
                         val extra = when {
                             isTurboMode && followEnabledNow -> maxOf(origBarHeight, followMaxNow)
@@ -840,7 +856,7 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                     lateinit var insetsProviderOverride: Any
                     if (!isAboveU) {
                         insets =
-                            XposedHelpers.getObjectField(
+                            Reflect.getObjectField(
                                 lp,
                                 "providedInternalInsets"
                             ) as Array<Insets>
@@ -848,16 +864,12 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                         inset = insets[1]
                     } else {
                         // is U
-                        insetsProviderArr = XposedHelpers.getObjectField(lp, "providedInsets") as Array<*>
+                        insetsProviderArr = Reflect.getObjectField(lp, "providedInsets") as Array<*>
                         insetsProviderOverride = insetsProviderArr[0]!!
-                        inset = XposedHelpers.callMethod(insetsProviderOverride, "getInsetsSize") as Insets
+                        inset = Reflect.callMethod(insetsProviderOverride, "getInsetsSize") as Insets
                     }
 
-                    if (mainPrefs.getBoolean(
-                            "chen_home_handle_no_space",
-                            false
-                        ) && orientationFor == 0
-                    ) {
+                    if (mainPrefs.getBoolean("chen_home_handle_no_space", false) && orientationFor == 0) {
                         inset = if (isAboveU) {
                             Insets.of(inset.left, 0, inset.right, 0)
                         } else {
@@ -877,62 +889,61 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                     // Apply Inset
                     if (!isAboveU) {
                         insets[1] = inset
-                        XposedHelpers.setObjectField(lp, "providedInternalInsets", insets)
+                        Reflect.setObjectField(lp, "providedInternalInsets", insets)
                     } else {
-                        XposedHelpers.callMethod(insetsProviderOverride, "setInsetsSize", inset)
-                        XposedHelpers.setObjectField(lp, "providedInsets", insetsProviderArr)
+                        Reflect.callMethod(insetsProviderOverride, "setInsetsSize", inset)
+                        Reflect.setObjectField(lp, "providedInsets", insetsProviderArr)
                     }
                     screenHeight = getScreenHeight(mContext!!)
                     screenRealHeight = getScreenRealHeight(mContext!!)
-                  } catch (t: Throwable) {
-                      Log.e("Art_Chen", "[HomeHandleAnimatorHooker] getBarLayoutParamsForRotation hook failed: $t")
-                  }
+                } catch (t: Throwable) {
+                    Log.e("Art_Chen", "[HomeHandleAnimatorHooker] getBarLayoutParamsForRotation hook failed: $t")
                 }
+                result
             }
 
-            method {
-                name = "repositionNavigationBar"
-                param(IntType)
-            }.hook {
-                before {
-                    orientation = this.args[0] as Int
-                }
+            val reposition = Reflect.findMethod(
+                navigationBarClass, "repositionNavigationBar",
+                parameterTypes = arrayOf(Int::class.javaPrimitiveType!!)
+            )
+            reposition.intercept { chain ->
+                orientation = chain.args[0] as Int
+                chain.proceed()
             }
         }
 
         val activityChangedNotify =
             if (!ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)) {
-                "com.miui.systemui.util.MiuiActivityUtil".toClass().method {
-                    name = "notifyListeners"
-                }
+                val utilClass = Reflect.loadClass("com.miui.systemui.util.MiuiActivityUtil")
+                Reflect.findMethod(utilClass, "notifyListeners")
             } else {
                 // on U
-                "com.miui.systemui.functions.MiuiTopActivityObserver".toClass().method {
-                    name = "onTaskMovedToFront"
-                    paramCount = 1
-                }
+                val observerClass = Reflect.loadClass("com.miui.systemui.functions.MiuiTopActivityObserver")
+                Reflect.findMethod(observerClass, "onTaskMovedToFront", paramCount = 1)
             }
 
         var mLastTopActivity: ComponentName? = null
         var mLastInSmallWindow = false
-        activityChangedNotify.hook {
-            after {
-              // 容错包裹，避免顶栏切换回调异常拖垮 SystemUI
-              try {
-                if (topActivityObserver == null) topActivityObserver = this.instance
+        activityChangedNotify.intercept { chain ->
+            val result = chain.proceed()
+            // 容错包裹，避免顶栏切换回调异常拖垮 SystemUI
+            try {
+                val instance = chain.thisObject ?: return@intercept result
+                if (topActivityObserver == null) topActivityObserver = instance
 
-                val currentTopActivity = queryTopActivity(this.instance) ?: return@after
+                val currentTopActivity = queryTopActivity(instance) ?: return@intercept result
 
-                val mInSmallWindow = XposedHelpers.getBooleanField(this.instance, "mInSmallWindow")
+                val mInSmallWindow = Reflect.getBooleanField(instance, "mInSmallWindow")
 
-                if (mLastInSmallWindow == mInSmallWindow && mLastTopActivity == currentTopActivity) return@after
+                if (mLastInSmallWindow == mInSmallWindow && mLastTopActivity == currentTopActivity) {
+                    return@intercept result
+                }
                 mLastInSmallWindow = mInSmallWindow
                 mLastTopActivity = currentTopActivity
 
                 val intent = Intent("chen.action.top_activity.switched")
-                intent.`package`= "com.miui.home"
-                val mUtilsContext =
-                    XposedHelpers.getObjectField(this.instance, "mContext") as Context
+                intent.`package` = "com.miui.home"
+                val mUtilsContext = Reflect.getObjectField(instance, "mContext") as Context
 
                 if (currentTopActivity.packageName == "com.miui.home") {
                     intent.putExtra("isEnteredHome", true)
@@ -944,43 +955,47 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                     leaveHome()
                 }
                 mUtilsContext.sendBroadcast(intent)
-              } catch (t: Throwable) {
-                  Log.e("Art_Chen", "[HomeHandleAnimatorHooker] top-activity observer hook failed: $t")
-              }
+            } catch (t: Throwable) {
+                Log.e("Art_Chen", "[HomeHandleAnimatorHooker] top-activity observer hook failed: $t")
             }
+            result
         }
 
-        "com.android.systemui.navigationbar.gestural.NavigationHandle".toClass().method {
-            name = "setDarkIntensity"
-            param(FloatType)
-        }.hook {
-            before {
-              // 容错包裹
-              try {
-                if (mDarkColor == -1) {
-                    mDarkColor = XposedHelpers.getIntField(this.instance, "mDarkColor")
-                    mLightColor = XposedHelpers.getIntField(this.instance, "mLightColor")
-                    mNavigationHandle = this.instance
-                } else {
-                    XposedHelpers.setIntField(this.instance, "mDarkColor", mDarkColor)
-                    XposedHelpers.setIntField(this.instance, "mLightColor", mLightColor)
+        val navigationHandleClass =
+            Reflect.loadClass("com.android.systemui.navigationbar.gestural.NavigationHandle")
+        val setDarkIntensity = Reflect.findMethod(
+            navigationHandleClass, "setDarkIntensity",
+            parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
+        )
+        setDarkIntensity.intercept { chain ->
+            // 容错包裹
+            try {
+                val instance = chain.thisObject
+                if (instance != null) {
+                    if (mDarkColor == -1) {
+                        mDarkColor = Reflect.getIntField(instance, "mDarkColor")
+                        mLightColor = Reflect.getIntField(instance, "mLightColor")
+                        mNavigationHandle = instance
+                    } else {
+                        Reflect.setIntField(instance, "mDarkColor", mDarkColor)
+                        Reflect.setIntField(instance, "mLightColor", mLightColor)
+                    }
                 }
-              } catch (t: Throwable) {
-                  Log.e("Art_Chen", "[HomeHandleAnimatorHooker] setDarkIntensity hook failed: $t")
-              }
+            } catch (t: Throwable) {
+                Log.e("Art_Chen", "[HomeHandleAnimatorHooker] setDarkIntensity hook failed: $t")
             }
-            after {
-              // 系统会根据当前应用底色重设药丸颜色；柔光玻璃开启时只压低不透明度，
-              // 保留自适应颜色，保证白底/深底应用里都清晰可见。
-              if (glassApplied) {
-                  runCatching {
-                      val paint = XposedHelpers.getObjectField(this.instance, "mPaint") as? Paint
-                      if (paint != null) {
-                          paint.alpha = glassFillAlpha * 255 / 100
-                      }
-                  }
-              }
+            val result = chain.proceed()
+            // 系统会根据当前应用底色重设药丸颜色；柔光玻璃开启时只压低不透明度，
+            // 保留自适应颜色，保证白底/深底应用里都清晰可见。
+            if (glassApplied) {
+                runCatching {
+                    val paint = Reflect.getObjectField(chain.thisObject, "mPaint") as? Paint
+                    if (paint != null) {
+                        paint.alpha = glassFillAlpha * 255 / 100
+                    }
+                }
             }
+            result
         }
 
         // 柔光玻璃叠加层：只画边缘倒角与顶部镜面高光，主体交给系统自适应颜色填充，
@@ -991,17 +1006,15 @@ object HomeHandleAnimatorHooker : BaseHooker() {
         val glassInnerRect = RectF()
         var glassCacheKey = 0L
 
-        "com.android.systemui.navigationbar.gestural.NavigationHandle".toClass().method {
-            name = "onDraw"
-            paramCount = 1
-        }.hook {
-            after {
-                if (!useGlass) return@after
-                val canvas = this.args.getOrNull(0) as? Canvas ?: return@after
-                runCatching {
-                    val rect = XposedHelpers.getObjectField(this.instance, "mLastPillRect") as? RectF
-                        ?: return@runCatching
-                    val radius = XposedHelpers.getFloatField(this.instance, "mLastPillRadius")
+        val onDraw = Reflect.findMethod(navigationHandleClass, "onDraw", paramCount = 1)
+        onDraw.intercept { chain ->
+            val result = chain.proceed()
+            if (!useGlass) return@intercept result
+            val canvas = chain.args.getOrNull(0) as? Canvas ?: return@intercept result
+            runCatching {
+                val rect = Reflect.getObjectField(chain.thisObject, "mLastPillRect") as? RectF
+                    ?: return@runCatching
+                val radius = Reflect.getFloatField(chain.thisObject, "mLastPillRadius")
                     val w = rect.width()
                     val h = rect.height()
                     if (w <= 0f || h <= 0f) return@runCatching
@@ -1066,8 +1079,8 @@ object HomeHandleAnimatorHooker : BaseHooker() {
                         canvas.drawRoundRect(glassInnerRect, radius, radius, glassHiPaint)
                     }
                 }
+                result
             }
-        }
 
         // MODIFIED: 沉浸态（全屏，如播放软件横屏全屏）自动隐藏小白条。
         //  原实现被旧开关 home_handle_wa_no_space_not_hide 门控，而新版设置界面未暴露该开关，
@@ -1077,35 +1090,44 @@ object HomeHandleAnimatorHooker : BaseHooker() {
         if (mainPrefs.getBoolean("home_handle_wa_no_space_not_hide", false)
             || mainPrefs.getBoolean("chen_home_handle_no_space", false)
         ) {
-            "com.android.systemui.navigationbar.views.NavigationBar".toClassOrNull()?.method {
-                name("setWindowState")
-                param(IntType, IntType, IntType)
-            }?.hook {
-                after {
-                    // 容错：该回调可能在 inflateLayout 之前触发，此时 mHomeHandle 尚未初始化
-                    runCatching {
-                        isHidden = XposedHelpers.getBooleanField(
-                            this.instance,
-                            "mShowOrientedHandleForImmersiveMode"
+            navigationBarClass?.let { clazz ->
+                runCatching {
+                    val method = Reflect.findMethod(
+                        clazz, "setWindowState",
+                        parameterTypes = arrayOf(
+                            Int::class.javaPrimitiveType!!,
+                            Int::class.javaPrimitiveType!!,
+                            Int::class.javaPrimitiveType!!
                         )
-                        if (lastIsHidden == isHidden) return@runCatching
-                        lastIsHidden = isHidden
+                    )
+                    method.intercept { chain ->
+                        val result = chain.proceed()
+                        // 容错：该回调可能在 inflateLayout 之前触发，此时 mHomeHandle 尚未初始化
+                        runCatching {
+                            isHidden = Reflect.getBooleanField(
+                                chain.thisObject,
+                                "mShowOrientedHandleForImmersiveMode"
+                            )
+                            if (lastIsHidden == isHidden) return@runCatching
+                            lastIsHidden = isHidden
 
-                        if (isHidden) {
-                            // 全屏沉浸：立即隐藏，并取消进行中的透明度动画避免被重新显示
-                            if (this@HomeHandleAnimatorHooker::alphaAnimator.isInitialized
-                                && alphaAnimator.isRunning
-                            ) {
-                                alphaAnimator.cancel()
+                            if (isHidden) {
+                                // 全屏沉浸：立即隐藏，并取消进行中的透明度动画避免被重新显示
+                                if (this@HomeHandleAnimatorHooker::alphaAnimator.isInitialized
+                                    && alphaAnimator.isRunning
+                                ) {
+                                    alphaAnimator.cancel()
+                                }
+                                mHomeHandle.alpha = 0f
+                                Log.w("Art_Chen", "[HH] immersive on -> hide handle")
+                            } else if (!systemHandleHidden) {
+                                Log.w("Art_Chen", "[HH] immersive off -> show handle")
+                                opacityHomeHandle(EventType.NORMAL)
                             }
-                            mHomeHandle.alpha = 0f
-                            Log.w("Art_Chen", "[HH] immersive on -> hide handle")
-                        } else if (!systemHandleHidden) {
-                            Log.w("Art_Chen", "[HH] immersive off -> show handle")
-                            opacityHomeHandle(EventType.NORMAL)
-                        }
-                    }.onFailure { Log.w("Art_Chen", "[HH] immersive setWindowState hook error: $it") }
-                }
+                        }.onFailure { Log.w("Art_Chen", "[HH] immersive setWindowState hook error: $it") }
+                        result
+                    }
+                }.onFailure { Log.w("Art_Chen", "[HH] hook setWindowState failed: $it") }
             }
         }
 
@@ -1135,41 +1157,53 @@ object HomeHandleAnimatorHooker : BaseHooker() {
             }
         }
 
-        val visCtrlCls = "com.android.systemui.navigationbar.HomeHandleVisibilityController".toClassOrNull()
+        val visCtrlCls = Reflect.loadClassOrNull(
+            "com.android.systemui.navigationbar.HomeHandleVisibilityController"
+        )
         if (visCtrlCls == null) {
             Log.w("Art_Chen", "[HH] HomeHandleVisibilityController not found, skip hide-state sync")
         } else {
             runCatching {
-                visCtrlCls.apply {
-                    method { name = "computeShouldHide"; paramCount = 0 }.hook {
-                        after { systemHandleHidden = (this.result as? Boolean) ?: false }
-                    }
-                    method { name = "setViewAlphaImmediate"; param(FloatType) }.hook {
-                        after { onSystemHandleAlpha(this.args[0] as Float) }
-                    }
+                val computeShouldHide =
+                    Reflect.findMethod(visCtrlCls, "computeShouldHide", paramCount = 0)
+                computeShouldHide.intercept { chain ->
+                    val result = chain.proceed()
+                    systemHandleHidden = (result as? Boolean) ?: false
+                    result
+                }
+                val setViewAlpha = Reflect.findMethod(
+                    visCtrlCls, "setViewAlphaImmediate",
+                    parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
+                )
+                setViewAlpha.intercept { chain ->
+                    val result = chain.proceed()
+                    onSystemHandleAlpha(chain.args[0] as Float)
+                    result
                 }
                 hideStateSynced = true
             }.onFailure { Log.w("Art_Chen", "[HH] hook HomeHandleVisibilityController failed: $it") }
         }
 
         if (mainPrefs.getBoolean("chen_home_handle_no_space", false)) {
-            val statusBarCls = "com.android.systemui.statusbar.phone.PhoneStatusBarTransitions".toClass()
+            val statusBarCls =
+                Reflect.loadClass("com.android.systemui.statusbar.phone.PhoneStatusBarTransitions")
             // HyperOS4(Android17) 已移除 BarTransitions（PhoneStatusBarTransitions 仍在），取不到时静默跳过
-            "com.android.systemui.statusbar.phone.BarTransitions".toClassOrNull()?.apply {
-                method {
-                    name = "applyModeBackground"
-                    paramCount = 2
-                }.hook {
-                    before {
+            Reflect.loadClassOrNull("com.android.systemui.statusbar.phone.BarTransitions")?.let { barCls ->
+                runCatching {
+                    val method = Reflect.findMethod(barCls, "applyModeBackground", paramCount = 2)
+                    method.intercept { chain ->
                         // ignored status bar transition
-                        if (statusBarCls.isInstance(this.instance)) return@before
-
-                        val mode = this.args[0]
-                        when (mode) {
-                            1, 2, 3, 4 -> this.args[0] = 0
+                        if (statusBarCls.isInstance(chain.thisObject)) {
+                            return@intercept chain.proceed()
                         }
+
+                        val args = chain.args.toTypedArray()
+                        when (args[0]) {
+                            1, 2, 3, 4 -> args[0] = 0
+                        }
+                        chain.proceed(args)
                     }
-                }
+                }.onFailure { Log.w("Art_Chen", "[HH] hook BarTransitions failed: $it") }
             }
         }
     }
@@ -1185,10 +1219,10 @@ object HomeHandleAnimatorHooker : BaseHooker() {
      */
     private fun queryTopActivity(observer: Any): ComponentName? {
         return runCatching {
-            val state = XposedHelpers.getObjectField(observer, "mState")
-            XposedHelpers.getObjectField(state, "topActivity") as ComponentName
+            val state = Reflect.getObjectField(observer, "mState")
+            Reflect.getObjectField(state, "topActivity") as ComponentName
         }.getOrNull() ?: runCatching {
-            XposedHelpers.getObjectField(observer, "mTopActivity") as ComponentName
+            Reflect.getObjectField(observer, "mTopActivity") as ComponentName
         }.getOrNull()
     }
 
