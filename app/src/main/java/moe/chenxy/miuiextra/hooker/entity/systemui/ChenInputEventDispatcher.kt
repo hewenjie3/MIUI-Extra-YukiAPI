@@ -1,5 +1,6 @@
 package moe.chenxy.miuiextra.hooker.entity.systemui
 
+import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Binder
@@ -10,9 +11,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.InputEvent
 import android.view.MotionEvent
-import moe.chenxy.miuiextra.xposed.XposedHelpers
-import moe.chenxy.miuiextra.hooker.entity.systemui.HomeHandleAnimatorHooker.appContext
-import moe.chenxy.miuiextra.xposed.toClass
+import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.utils.ChenUtils
 import java.lang.reflect.Proxy
 
@@ -37,6 +36,13 @@ import java.lang.reflect.Proxy
  *     保证 pilfer 场景下事件流无缝衔接、桌面场景不重复分发。
  */
 object ChenInputEventDispatcher {
+    /** 当前 SystemUI 进程的 Application；初始化前不可用 */
+    private val appContext: Application?
+        get() = runCatching {
+            val activityThread = Class.forName("android.app.ActivityThread")
+            activityThread.getMethod("currentApplication").invoke(null) as? Application
+        }.getOrNull()
+
     private val listeners = ArrayList<ChenInputEventListener>()
     private val isAboveU = ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)
     private var inited = false
@@ -75,16 +81,18 @@ object ChenInputEventDispatcher {
         if (inited) return
         try {
             if (isAboveU) {
-                val inputEventListenerCls = "$COMPAT_PKG\$InputEventListener".toClass(appClassLoader)
-                val inputManagerGlobalCls = "android.hardware.input.InputManagerGlobal".toClass(appClassLoader)
-                val inputManager = XposedHelpers.callStaticMethod(inputManagerGlobalCls, "getInstance")
-                mInputMonitor = XposedHelpers.callMethod(
+                val inputEventListenerCls =
+                    Reflect.loadClass("$COMPAT_PKG\$InputEventListener", appClassLoader)
+                val inputManagerGlobalCls =
+                    Reflect.loadClass("android.hardware.input.InputManagerGlobal", appClassLoader)
+                val inputManager = Reflect.callStaticMethod(inputManagerGlobalCls, "getInstance")
+                mInputMonitor = Reflect.callMethod(
                     inputManager,
                     "monitorGestureInput",
                     "Chen-HomeHandle-Touch",
                     appContext?.display?.displayId
                 )
-                val inputChannel = XposedHelpers.callMethod(mInputMonitor, "getInputChannel")
+                val inputChannel = Reflect.callMethod(mInputMonitor, "getInputChannel")
                 val looper: Looper? = appContext?.mainLooper
                 val choreographer = Choreographer.getInstance()
                 val chenListener = Proxy.newProxyInstance(
@@ -108,20 +116,22 @@ object ChenInputEventDispatcher {
             }
 
             // Android T uses fod touch listener
-            val miuiGestureListenerClass = "com.android.keyguard.fod.MiuiGestureListener".toClass()
-            val miuiGestureMonitorClass = "com.android.keyguard.fod.MiuiGestureMonitor".toClass()
+            val miuiGestureListenerClass =
+                Reflect.loadClass("com.android.keyguard.fod.MiuiGestureListener")
+            val miuiGestureMonitorClass =
+                Reflect.loadClass("com.android.keyguard.fod.MiuiGestureMonitor")
             val chenListener = Proxy.newProxyInstance(
                 appClassLoader,
                 arrayOf(miuiGestureListenerClass)
             ) { _, _, args ->
                 notifyListeners(args?.get(0) as InputEvent)
             }
-            val miuiGestureMonitorInstance = XposedHelpers.callStaticMethod(
+            val miuiGestureMonitorInstance = Reflect.callStaticMethod(
                 miuiGestureMonitorClass,
                 "getInstance",
                 context
             )
-            XposedHelpers.callMethod(
+            Reflect.callMethod(
                 miuiGestureMonitorInstance,
                 "registerPointerEventListener",
                 chenListener
@@ -153,7 +163,7 @@ object ChenInputEventDispatcher {
             "$COMPAT_PKG\$InputEventReceiver",
         )
         for (name in candidates) {
-            val cls = runCatching { name.toClass(loader) }.getOrNull() ?: continue
+            val cls = runCatching { Reflect.loadClass(name, loader) }.getOrNull() ?: continue
             // 优先匹配 (InputChannel, Looper, Choreographer, InputEventListener)
             val ctor = cls.declaredConstructors.firstOrNull {
                 it.parameterTypes.size == 4 && it.parameterTypes[0].name == "android.view.InputChannel"
@@ -179,11 +189,11 @@ object ChenInputEventDispatcher {
     }
 
     fun unregister() {
-        runCatching {
-            XposedHelpers.callMethod(mInputEventReceiver, "dispose")
+        mInputEventReceiver?.let { receiver ->
+            runCatching { Reflect.callMethod(receiver, "dispose") }
         }
-        runCatching {
-            XposedHelpers.callMethod(mInputMonitor, "dispose")
+        mInputMonitor?.let { monitor ->
+            runCatching { Reflect.callMethod(monitor, "dispose") }
         }
         relayConfirmed = false
         inited = false

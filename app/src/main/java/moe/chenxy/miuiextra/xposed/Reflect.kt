@@ -82,56 +82,60 @@ object Reflect {
         return constructor
     }
 
-    fun getObjectField(obj: Any, name: String): Any? = findField(obj.javaClass, name).get(obj)
+    fun getObjectField(obj: Any?, name: String): Any? =
+        findField(requireTarget(obj, name).javaClass, name).get(obj)
 
-    fun getBooleanField(obj: Any, name: String): Boolean =
-        findField(obj.javaClass, name).getBoolean(obj)
+    fun getBooleanField(obj: Any?, name: String): Boolean =
+        findField(requireTarget(obj, name).javaClass, name).getBoolean(obj)
 
-    fun getIntField(obj: Any, name: String): Int = findField(obj.javaClass, name).getInt(obj)
+    fun getIntField(obj: Any?, name: String): Int =
+        findField(requireTarget(obj, name).javaClass, name).getInt(obj)
 
-    fun getLongField(obj: Any, name: String): Long = findField(obj.javaClass, name).getLong(obj)
+    fun getLongField(obj: Any?, name: String): Long =
+        findField(requireTarget(obj, name).javaClass, name).getLong(obj)
 
-    fun getFloatField(obj: Any, name: String): Float = findField(obj.javaClass, name).getFloat(obj)
+    fun getFloatField(obj: Any?, name: String): Float =
+        findField(requireTarget(obj, name).javaClass, name).getFloat(obj)
 
     fun getStaticIntField(clazz: Class<*>, name: String): Int = findField(clazz, name).getInt(null)
 
     fun getStaticObjectField(clazz: Class<*>, name: String): Any? = findField(clazz, name).get(null)
 
-    fun setObjectField(obj: Any, name: String, value: Any?) {
-        findField(obj.javaClass, name).set(obj, value)
+    fun setObjectField(obj: Any?, name: String, value: Any?) {
+        findField(requireTarget(obj, name).javaClass, name).set(obj, value)
     }
 
-    fun setBooleanField(obj: Any, name: String, value: Boolean) {
-        findField(obj.javaClass, name).setBoolean(obj, value)
+    fun setBooleanField(obj: Any?, name: String, value: Boolean) {
+        findField(requireTarget(obj, name).javaClass, name).setBoolean(obj, value)
     }
 
-    fun setIntField(obj: Any, name: String, value: Int) {
-        findField(obj.javaClass, name).setInt(obj, value)
+    fun setIntField(obj: Any?, name: String, value: Int) {
+        findField(requireTarget(obj, name).javaClass, name).setInt(obj, value)
     }
 
-    fun setFloatField(obj: Any, name: String, value: Float) {
-        findField(obj.javaClass, name).setFloat(obj, value)
+    fun setFloatField(obj: Any?, name: String, value: Float) {
+        findField(requireTarget(obj, name).javaClass, name).setFloat(obj, value)
     }
 
-    fun callMethod(obj: Any, name: String, vararg args: Any?): Any? =
-        findMethodByArgs(obj.javaClass, name, args).invoke(obj, *args)
+    fun callMethod(obj: Any?, name: String, vararg args: Any?): Any? =
+        findMethodByArgs(requireTarget(obj, name).javaClass, name, args).invoke(obj, *args)
 
     /** 按显式参数类型调用方法，适用于重载无法靠运行时实参区分的场景。 */
-    fun callMethod(
-        obj: Any,
+    fun callMethodExact(
+        obj: Any?,
         name: String,
         paramTypes: Array<out Class<*>?>,
         vararg args: Any?,
     ): Any? {
         val types = paramTypes.map { it ?: Any::class.java }.toTypedArray()
-        return findMethodExact(obj.javaClass, name, *types).invoke(obj, *args)
+        return findMethodExact(requireTarget(obj, name).javaClass, name, *types).invoke(obj, *args)
     }
 
     fun callStaticMethod(clazz: Class<*>, name: String, vararg args: Any?): Any? =
         findMethodByArgs(clazz, name, args).invoke(null, *args)
 
     /** 按显式参数类型调用静态方法。 */
-    fun callStaticMethod(
+    fun callStaticMethodExact(
         clazz: Class<*>,
         name: String,
         paramTypes: Array<out Class<*>?>,
@@ -140,6 +144,9 @@ object Reflect {
         val types = paramTypes.map { it ?: Any::class.java }.toTypedArray()
         return findMethodExact(clazz, name, *types).invoke(null, *args)
     }
+
+    private fun requireTarget(obj: Any?, name: String): Any =
+        obj ?: throw IllegalArgumentException("调用 $name 时目标对象为 null")
 
     private fun findMethodByArgs(clazz: Class<*>, name: String, args: Array<out Any?>): Method {
         var current: Class<*>? = clazz

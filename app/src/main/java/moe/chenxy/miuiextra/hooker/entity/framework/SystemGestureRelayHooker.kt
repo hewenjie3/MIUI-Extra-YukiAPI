@@ -5,18 +5,14 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Binder
+import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
+import android.util.Log
 import android.view.InputDevice
 import android.view.MotionEvent
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.constructor
-import moe.chenxy.miuiextra.xposed.method
-import android.util.Log
-import moe.chenxy.miuiextra.xposed.type.ContextClass
-import moe.chenxy.miuiextra.xposed.type.MotionEventClass
-import moe.chenxy.miuiextra.xposed.XposedHelpers
-import moe.chenxy.miuiextra.xposed.toClass
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.intercept
 
 /**
  * 手势事件中继 Hooker（system_server 端）。
@@ -41,7 +37,7 @@ import moe.chenxy.miuiextra.xposed.toClass
  * @author Art_Chen
  * @since 2026-10-20
  */
-object SystemGestureRelayHooker : BaseHooker() {
+object SystemGestureRelayHooker {
 
     private const val TAG = "Art_Chen"
 
@@ -76,82 +72,84 @@ object SystemGestureRelayHooker : BaseHooker() {
     /** 广播接收器只注册一次 */
     private var receiverRegistered = false
 
-    override fun onHook() {
-        val listenerClass = "com.android.server.wm.SystemGesturesPointerEventListener".toClass()
-        val callbacksClass = "com.android.server.wm.SystemGesturesPointerEventListener\$Callbacks".toClass()
+    fun onHook() {
+        val listenerClass = Reflect.loadClass("com.android.server.wm.SystemGesturesPointerEventListener")
+        val callbacksClass =
+            Reflect.loadClass("com.android.server.wm.SystemGesturesPointerEventListener\$Callbacks")
 
         // 构造 hook：借 SystemGesturesPointerEventListener 创建时机（持有 system context）
         // 注册广播接收器，等待 SystemUI 端发布 relay binder
-        listenerClass.constructor {
-            param(ContextClass, android.os.Handler::class.java, callbacksClass)
-        }.hook {
-            after {
-                if (receiverRegistered) return@after
-                receiverRegistered = true
-                try {
-                    val context = this.args[0] as Context
-                    val receiver = object : BroadcastReceiver() {
-                        override fun onReceive(ctx: Context?, intent: Intent?) {
-                            if (intent?.action != ACTION_REGISTER) return
-                            // 校验发送方必须是 SystemUI，防止第三方伪造 binder
-                            val callingUid = Binder.getCallingUid()
-                            val pkgs = ctx?.packageManager?.getPackagesForUid(callingUid)
-                            if (pkgs?.contains("com.android.systemui") != true) {
-                                Log.w(TAG, "[GestureRelay] register denied for uid $callingUid")
-                                return
-                            }
-                            val binder = intent.extras?.getBinder("relay") ?: return
-                            attachRelayBinder(binder)
+        val constructor = Reflect.findConstructor(
+            listenerClass, Context::class.java, Handler::class.java, callbacksClass
+        )
+        constructor.intercept { chain ->
+            val result = chain.proceed()
+            if (receiverRegistered) return@intercept result
+            receiverRegistered = true
+            try {
+                val context = chain.args[0] as Context
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        if (intent?.action != ACTION_REGISTER) return
+                        // 校验发送方必须是 SystemUI，防止第三方伪造 binder
+                        val callingUid = Binder.getCallingUid()
+                        val pkgs = ctx?.packageManager?.getPackagesForUid(callingUid)
+                        if (pkgs?.contains("com.android.systemui") != true) {
+                            Log.w(TAG, "[GestureRelay] register denied for uid $callingUid")
+                            return
                         }
+                        val binder = intent.extras?.getBinder("relay") ?: return
+                        attachRelayBinder(binder)
                     }
-                    val filter = IntentFilter(ACTION_REGISTER)
-                    context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-                    Log.w(TAG, "[GestureRelay] receiver registered in system_server")
-                } catch (t: Throwable) {
-                    Log.w(TAG, "[GestureRelay] register receiver failed: $t")
                 }
+                val filter = IntentFilter(ACTION_REGISTER)
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                Log.w(TAG, "[GestureRelay] receiver registered in system_server")
+            } catch (t: Throwable) {
+                Log.w(TAG, "[GestureRelay] register receiver failed: $t")
             }
+            result
         }
 
         // 事件 hook：转发从屏幕底部手势区开始的完整触摸流（含 pilfer 之后的 MOVE/UP）
-        listenerClass.method {
-            name = "onPointerEvent"
-            param(MotionEventClass)
-        }.hook {
-            after {
-                val binder = relayBinder ?: return@after
-                val event = this.args[0] as MotionEvent
-                if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return@after
-                try {
-                    when (event.actionMasked) {
-                        MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                            if (isInGestureArea(event, this.instance)) {
-                                activeDownTime = event.downTime
-                            }
-                        }
-                        MotionEvent.ACTION_UP -> {
-                            if (event.downTime != activeDownTime) return@after
-                            relayEvent(binder, event)
-                            activeDownTime = -1L
-                            return@after
-                        }
-                        MotionEvent.ACTION_CANCEL -> {
-                            // pilfer 抢占时不清会话，保留 activeDownTime 供
-                            // TouchEventTracker 转发点在同一 downTime 会话内继续匹配转发
-                            if (event.downTime != activeDownTime) return@after
-                            relayEvent(binder, event)
-                            schedulePilferSessionCleanup()
-                            return@after
+        val onPointerEvent = Reflect.findMethod(
+            listenerClass, "onPointerEvent", parameterTypes = arrayOf(MotionEvent::class.java)
+        )
+        onPointerEvent.intercept { chain ->
+            val result = chain.proceed()
+            val binder = relayBinder ?: return@intercept result
+            val event = chain.args[0] as MotionEvent
+            if (!event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) return@intercept result
+            try {
+                when (event.actionMasked) {
+                    MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (isInGestureArea(event, chain.thisObject)) {
+                            activeDownTime = event.downTime
                         }
                     }
-                    if (event.downTime != activeDownTime) return@after
-                    relayEvent(binder, event)
-                } catch (t: Throwable) {
-                    // 接收端死亡或链路异常，停止转发等待重新注册
-                    Log.w(TAG, "[GestureRelay] relay failed, detach: $t")
-                    detachRelayBinder()
+                    MotionEvent.ACTION_UP -> {
+                        if (event.downTime != activeDownTime) return@intercept result
+                        relayEvent(binder, event)
+                        activeDownTime = -1L
+                        return@intercept result
+                    }
+                    MotionEvent.ACTION_CANCEL -> {
+                        // pilfer 抢占时不清会话，保留 activeDownTime 供
+                        // TouchEventTracker 转发点在同一 downTime 会话内继续匹配转发
+                        if (event.downTime != activeDownTime) return@intercept result
+                        relayEvent(binder, event)
+                        schedulePilferSessionCleanup()
+                        return@intercept result
+                    }
                 }
+                if (event.downTime != activeDownTime) return@intercept result
+                relayEvent(binder, event)
+            } catch (t: Throwable) {
+                // 接收端死亡或链路异常，停止转发等待重新注册
+                Log.w(TAG, "[GestureRelay] relay failed, detach: $t")
+                detachRelayBinder()
             }
+            result
         }
 
         // pilfer 后事件补流点——本机（HyperOS4）桌面为 Rust/Flutter 原生
@@ -161,25 +159,26 @@ object SystemGestureRelayHooker : BaseHooker() {
         // 给桌面的完整 MOVE/UP 流。CANCEL 时保留会话，由该转发点在同一 downTime 会话内
         // 继续补流，实现 app 内「先上滑再下滑回」折线手势全程跟手。
         runCatching {
-            val trackerClass = "com.android.server.wm.WindowManagerService\$TouchEventTracker".toClass()
-            trackerClass.method {
-                name = "onPointerEvent"
-                param(MotionEventClass)
-            }.hook {
-                after {
-                    val event = this.args[0] as? MotionEvent ?: return@after
-                    if (event.downTime != activeDownTime) return@after
-                    val binder = relayBinder ?: return@after
-                    try {
-                        relayEvent(binder, event)
-                        if (event.actionMasked == MotionEvent.ACTION_UP) {
-                            cancelPilferSessionCleanup()
-                            activeDownTime = -1L
-                        }
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "[GestureRelay] TouchEventTracker relay failed: $t")
+            val trackerClass =
+                Reflect.loadClass("com.android.server.wm.WindowManagerService\$TouchEventTracker")
+            val trackerEvent = Reflect.findMethod(
+                trackerClass, "onPointerEvent", parameterTypes = arrayOf(MotionEvent::class.java)
+            )
+            trackerEvent.intercept { chain ->
+                val result = chain.proceed()
+                val event = chain.args[0] as? MotionEvent ?: return@intercept result
+                if (event.downTime != activeDownTime) return@intercept result
+                val binder = relayBinder ?: return@intercept result
+                try {
+                    relayEvent(binder, event)
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        cancelPilferSessionCleanup()
+                        activeDownTime = -1L
                     }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "[GestureRelay] TouchEventTracker relay failed: $t")
                 }
+                result
             }
             Log.w(TAG, "[GestureRelay] TouchEventTracker hooked")
         }.onFailure { Log.w(TAG, "[GestureRelay] TouchEventTracker hook failed: $it") }
@@ -198,14 +197,15 @@ object SystemGestureRelayHooker : BaseHooker() {
         pilferSessionCleanup = r
         // system_server 主线程即 WMS/ATMS 线程，直接复用
         runCatching {
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(r, PILFER_SESSION_TIMEOUT)
+            Handler(android.os.Looper.getMainLooper())
+                .postDelayed(r, PILFER_SESSION_TIMEOUT)
         }
     }
 
     private fun cancelPilferSessionCleanup() {
         pilferSessionCleanup?.let { r ->
             runCatching {
-                android.os.Handler(android.os.Looper.getMainLooper()).removeCallbacks(r)
+                Handler(android.os.Looper.getMainLooper()).removeCallbacks(r)
             }
         }
         pilferSessionCleanup = null
@@ -213,8 +213,9 @@ object SystemGestureRelayHooker : BaseHooker() {
 
     /** 判断事件按下位置是否位于屏幕底部手势区 */
     private fun isInGestureArea(event: MotionEvent, listener: Any?): Boolean {
+        if (listener == null) return false
         val screenHeight = runCatching {
-            XposedHelpers.getIntField(listener, "screenHeight")
+            Reflect.getIntField(listener, "screenHeight")
         }.getOrDefault(0)
         if (screenHeight <= 0) return false
         return event.y > screenHeight - GESTURE_AREA_HEIGHT
