@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Refresh
@@ -34,6 +35,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -133,15 +135,6 @@ fun MiuiExtraSettingsScreen(
     var homeHandleAnim by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_anim", false)) }
     var homeHandleTurbo by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_anim_turbo_mode", false)) }
     var homeHandleGlass by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_glass", false)) }
-    // 柔光玻璃 DIY 参数（与 HomeHandleAnimatorHooker 中的 key 一一对应）
-    var glassFillAlpha by rememberSaveable { mutableStateOf(main.getInt("chen_glass_fill_alpha", 20)) }
-    var glassBlurSmall by rememberSaveable { mutableStateOf(main.getInt("chen_glass_blur_small", 18)) }
-    var glassBlurBig by rememberSaveable { mutableStateOf(main.getInt("chen_glass_blur_big", 76)) }
-    var glassEdge by rememberSaveable { mutableStateOf(main.getInt("chen_glass_edge", 75)) }
-    var glassSheen by rememberSaveable { mutableStateOf(main.getInt("chen_glass_sheen", 55)) }
-    var glassTopLight by rememberSaveable { mutableStateOf(main.getInt("chen_glass_top_light", 90)) }
-    var glassBottomDark by rememberSaveable { mutableStateOf(main.getInt("chen_glass_bottom_dark", 30)) }
-    var glassTint by rememberSaveable { mutableStateOf(main.getInt("chen_glass_tint", 0)) }
     var homeHandleImmersive by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_no_space", false)) }
     var homeHandleFollow by prefsSyncedBoolean(main, "home_handle_follow_enabled", true)
 
@@ -233,74 +226,22 @@ fun MiuiExtraSettingsScreen(
                     homeHandleTurbo = it
                     save(PREFS_MAIN, "chen_home_handle_anim_turbo_mode", it)
                 }
-                SwitchRow("柔光玻璃（替代高斯模糊）", homeHandleGlass) {
+                SwitchRow("柔光玻璃", homeHandleGlass) {
                     homeHandleGlass = it
                     save(PREFS_MAIN, "chen_home_handle_glass", it)
                 }
                 if (homeHandleGlass) {
-                    Text(
-                        "玻璃参数（拖动即时预览）",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary,
-                    )
-                    ParamSlider("通透度（越低越通透）", glassFillAlpha, 0..100, "${glassFillAlpha}%") {
-                        glassFillAlpha = it
-                        save(PREFS_MAIN, "chen_glass_fill_alpha", it)
-                    }
-                    ParamSlider("模糊 · 小半径", glassBlurSmall, 0..60, "${glassBlurSmall}px") {
-                        glassBlurSmall = it
-                        save(PREFS_MAIN, "chen_glass_blur_small", it)
-                    }
-                    ParamSlider("模糊 · 大半径", glassBlurBig, 0..240, "${glassBlurBig}px") {
-                        glassBlurBig = it
-                        save(PREFS_MAIN, "chen_glass_blur_big", it)
-                    }
-                    ParamSlider("棱边强度", glassEdge, 0..100, "${glassEdge}%") {
-                        glassEdge = it
-                        save(PREFS_MAIN, "chen_glass_edge", it)
-                    }
-                    ParamSlider("反光强度（折射）", glassSheen, 0..100, "${glassSheen}%") {
-                        glassSheen = it
-                        save(PREFS_MAIN, "chen_glass_sheen", it)
-                    }
-                    ParamSlider("顶部提亮（色阶）", glassTopLight, 0..100, "${glassTopLight}%") {
-                        glassTopLight = it
-                        save(PREFS_MAIN, "chen_glass_top_light", it)
-                    }
-                    ParamSlider("底部压暗（色阶）", glassBottomDark, 0..100, "${glassBottomDark}%") {
-                        glassBottomDark = it
-                        save(PREFS_MAIN, "chen_glass_bottom_dark", it)
-                    }
-                    TintChips(glassTint) {
-                        glassTint = it
-                        save(PREFS_MAIN, "chen_glass_tint", it)
-                    }
                     OutlinedButton(
                         onClick = {
-                            glassFillAlpha = 20
-                            save(PREFS_MAIN, "chen_glass_fill_alpha", 20)
-                            glassBlurSmall = 18
-                            save(PREFS_MAIN, "chen_glass_blur_small", 18)
-                            glassBlurBig = 76
-                            save(PREFS_MAIN, "chen_glass_blur_big", 76)
-                            glassEdge = 75
-                            save(PREFS_MAIN, "chen_glass_edge", 75)
-                            glassSheen = 55
-                            save(PREFS_MAIN, "chen_glass_sheen", 55)
-                            glassTopLight = 90
-                            save(PREFS_MAIN, "chen_glass_top_light", 90)
-                            glassBottomDark = 30
-                            save(PREFS_MAIN, "chen_glass_bottom_dark", 30)
-                            glassTint = 0
-                            save(PREFS_MAIN, "chen_glass_tint", 0)
+                            context.startActivity(
+                                Intent().setClassName(
+                                    context,
+                                    "moe.chenxy.miuiextra.view.activity.HomeHandleGlassActivity",
+                                ),
+                            )
                         },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("恢复推荐参数") }
-                    Text(
-                        "提示：小白条只有十几像素高，参数变化幅度有限；拖动滑杆后小白条即时生效，无需重启 SystemUI。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    ) { Text("柔光玻璃参数") }
                 }
                 SwitchRow("沉浸模式（隐藏手势条占位）", homeHandleImmersive) {
                     homeHandleImmersive = it
@@ -402,6 +343,126 @@ fun MiuiExtraSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+        }
+    }
+}
+
+/**
+ * 手势条柔光玻璃参数二级页。
+ *
+ * @param onBack 返回上一级
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeHandleGlassScreen(onBack: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val main = context.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE)
+
+    fun save(key: String, value: Any) = context.writePref(PREFS_MAIN, key, value)
+
+    var glassEnabled by prefsSyncedBoolean(main, "chen_home_handle_glass", false)
+    var glassFillAlpha by rememberSaveable { mutableStateOf(main.getInt("chen_glass_fill_alpha", 20)) }
+    var glassBlurSmall by rememberSaveable { mutableStateOf(main.getInt("chen_glass_blur_small", 18)) }
+    var glassBlurBig by rememberSaveable { mutableStateOf(main.getInt("chen_glass_blur_big", 76)) }
+    var glassEdge by rememberSaveable { mutableStateOf(main.getInt("chen_glass_edge", 75)) }
+    var glassSheen by rememberSaveable { mutableStateOf(main.getInt("chen_glass_sheen", 55)) }
+    var glassTopLight by rememberSaveable { mutableStateOf(main.getInt("chen_glass_top_light", 90)) }
+    var glassBottomDark by rememberSaveable { mutableStateOf(main.getInt("chen_glass_bottom_dark", 30)) }
+    var glassTint by rememberSaveable { mutableStateOf(main.getInt("chen_glass_tint", 0)) }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("柔光玻璃", fontWeight = FontWeight.SemiBold) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ),
+            )
+        },
+    ) { inner ->
+        Column(
+            modifier = Modifier
+                .padding(inner)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            FeatureCard(
+                icon = Icons.Filled.Palette,
+                title = "玻璃参数",
+                subtitle = "拖动即时预览，无需重启 SystemUI",
+            ) {
+                SwitchRow("启用柔光玻璃", glassEnabled) {
+                    glassEnabled = it
+                    save("chen_home_handle_glass", it)
+                }
+                ParamSlider("通透度", glassFillAlpha, 0..100, "${glassFillAlpha}%") {
+                    glassFillAlpha = it
+                    save("chen_glass_fill_alpha", it)
+                }
+                ParamSlider("模糊 · 小半径", glassBlurSmall, 0..60, "${glassBlurSmall}px") {
+                    glassBlurSmall = it
+                    save("chen_glass_blur_small", it)
+                }
+                ParamSlider("模糊 · 大半径", glassBlurBig, 0..240, "${glassBlurBig}px") {
+                    glassBlurBig = it
+                    save("chen_glass_blur_big", it)
+                }
+                ParamSlider("棱边强度", glassEdge, 0..100, "${glassEdge}%") {
+                    glassEdge = it
+                    save("chen_glass_edge", it)
+                }
+                ParamSlider("反光强度", glassSheen, 0..100, "${glassSheen}%") {
+                    glassSheen = it
+                    save("chen_glass_sheen", it)
+                }
+                ParamSlider("顶部提亮", glassTopLight, 0..100, "${glassTopLight}%") {
+                    glassTopLight = it
+                    save("chen_glass_top_light", it)
+                }
+                ParamSlider("底部压暗", glassBottomDark, 0..100, "${glassBottomDark}%") {
+                    glassBottomDark = it
+                    save("chen_glass_bottom_dark", it)
+                }
+                TintChips(glassTint) {
+                    glassTint = it
+                    save("chen_glass_tint", it)
+                }
+                OutlinedButton(
+                    onClick = {
+                        glassFillAlpha = 20
+                        save("chen_glass_fill_alpha", 20)
+                        glassBlurSmall = 18
+                        save("chen_glass_blur_small", 18)
+                        glassBlurBig = 76
+                        save("chen_glass_blur_big", 76)
+                        glassEdge = 75
+                        save("chen_glass_edge", 75)
+                        glassSheen = 55
+                        save("chen_glass_sheen", 55)
+                        glassTopLight = 90
+                        save("chen_glass_top_light", 90)
+                        glassBottomDark = 30
+                        save("chen_glass_bottom_dark", 30)
+                        glassTint = 0
+                        save("chen_glass_tint", 0)
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("恢复推荐参数") }
+                Text(
+                    "提示：小白条只有十几像素高，参数变化幅度有限；拖动滑杆后小白条即时生效。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

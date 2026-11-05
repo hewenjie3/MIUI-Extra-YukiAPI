@@ -34,6 +34,10 @@
             android:exported="false"
             android:parentActivityName=".view.activity.SettingsActivity" />
         <activity
+            android:name=".view.activity.HomeHandleGlassActivity"
+            android:exported="false"
+            android:parentActivityName=".view.activity.SettingsActivity" />
+        <activity
             android:name=".view.activity.SettingsActivity"
             android:launchMode="singleTask"
             android:exported="true">
