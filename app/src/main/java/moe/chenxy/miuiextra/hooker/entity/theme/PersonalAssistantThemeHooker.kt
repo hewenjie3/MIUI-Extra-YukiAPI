@@ -1,12 +1,9 @@
 package moe.chenxy.miuiextra.hooker.entity.theme
 
 import android.util.Log
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.toClass
-import moe.chenxy.miuiextra.xposed.XC_MethodReplacement
-import moe.chenxy.miuiextra.xposed.XposedBridge
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.BuildConfig
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 
 /**
  * 负一屏（com.miui.personalassistant）付费小组件兼容 Hooker，整合自 WhatIsThis。
@@ -18,14 +15,13 @@ import moe.chenxy.miuiextra.BuildConfig
  * Author: Art_Chen
  * Date: 2026-10-22
  */
-object PersonalAssistantThemeHooker : BaseHooker() {
+object PersonalAssistantThemeHooker {
 
     private const val TAG = "Art_Chen"
-    private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
 
-    override fun onHook() {
-        mainPrefs.reload()
-        if (!mainPrefs.getBoolean("theme_compatible_enabled", false)) return
+    fun onHook() {
+        val prefs = XposedRuntime.remotePreferences("chen_main_settings")
+        if (prefs?.getBoolean("theme_compatible_enabled", false) != true) return
 
         ThemeDrmBypass.install()
 
@@ -65,9 +61,10 @@ object PersonalAssistantThemeHooker : BaseHooker() {
      */
     private fun replaceBool(className: String, methodName: String, value: Boolean) {
         runCatching {
-            XposedBridge.hookAllMethods(
-                className.toClass(), methodName, XC_MethodReplacement.returnConstant(value)
-            )
+            val clazz = Reflect.loadClass(className)
+            Reflect.declaredMethods(clazz, methodName).forEach { method ->
+                method.intercept { value }
+            }
         }.onFailure { Log.w(TAG, "[ThemeCompat] $className#$methodName hook failed: $it") }
     }
 }

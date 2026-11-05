@@ -4,14 +4,9 @@ import android.content.Intent
 import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.toClass
-import moe.chenxy.miuiextra.xposed.MethodHookParam
-import moe.chenxy.miuiextra.xposed.XC_MethodHook
-import moe.chenxy.miuiextra.xposed.XC_MethodReplacement
-import moe.chenxy.miuiextra.xposed.XposedBridge
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.BuildConfig
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 import java.io.File
 
 /**
@@ -25,14 +20,14 @@ import java.io.File
  * Author: Art_Chen
  * Date: 2026-10-22
  */
-object ThemeManagerEnhanceHooker : BaseHooker() {
+object ThemeManagerEnhanceHooker {
 
     private const val TAG = "Art_Chen"
-    private val mainPrefs = XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
 
-    override fun onHook() {
-        mainPrefs.reload()
-        if (!mainPrefs.getBoolean("theme_compatible_enabled", false)) return
+    private fun prefs() = XposedRuntime.remotePreferences("chen_main_settings")
+
+    fun onHook() {
+        if (prefs()?.getBoolean("theme_compatible_enabled", false) != true) return
 
         hookDrmService()
         hookOnlineResourceBought()
@@ -59,12 +54,10 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
     private fun hookDrmService() {
         runCatching {
             val success = ThemeDrmBypass.drmSuccess ?: return
-            val clazz = "com.android.thememanager.controller.online.DrmService".toClass()
-            clazz.declaredMethods.filter {
-                it.name == "q" && it.returnType.name.contains("DrmResult")
-            }.forEach { method ->
-                XposedBridge.hookMethod(method, XC_MethodReplacement.returnConstant(success))
-            }
+            val clazz = Reflect.loadClass("com.android.thememanager.controller.online.DrmService")
+            Reflect.declaredMethods(clazz, "q")
+                .filter { it.returnType.name.contains("DrmResult") }
+                .forEach { method -> method.intercept { success } }
         }.onFailure { Log.w(TAG, "[ThemeCompat] DrmService#q hook failed: $it") }
     }
 
@@ -74,22 +67,26 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
      */
     private fun hookOnlineResourceBought() {
         runCatching {
-            val clazz = "com.android.thememanager.detail.theme.model.OnlineResourceDetail".toClass()
-            XposedBridge.hookAllMethods(clazz, "toResource", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val thisObject = param.thisObject ?: return
-                    runCatching {
-                        val field = thisObject.javaClass.getDeclaredField("bought")
-                        field.isAccessible = true
-                        field.set(thisObject, true)
+            val clazz = Reflect.loadClass("com.android.thememanager.detail.theme.model.OnlineResourceDetail")
+            Reflect.declaredMethods(clazz, "toResource").forEach { method ->
+                method.intercept { chain ->
+                    val result = chain.proceed()
+                    val thisObject = chain.thisObject
+                    if (thisObject != null) {
+                        runCatching {
+                            val field = thisObject.javaClass.getDeclaredField("bought")
+                            field.isAccessible = true
+                            field.set(thisObject, true)
+                        }
                     }
+                    result
                 }
-            })
+            }
         }.onFailure { Log.w(TAG, "[ThemeCompat] toResource hook failed: $it") }
     }
 
     /**
-     * ThemeTaskReceiver#onReceive → before 拦截框架 DRM 校验失败后派发的
+     * ThemeTaskReceiver#onReceive → 拦截框架 DRM 校验失败后派发的
      * CLEAR_THEME_RUNTIME_DATA 广播，跳过 RestoreDefault，避免自定义主题 /
      * 图标 / 字体 / 小组件在一段时间后被系统还原为默认配置。
      *
@@ -99,19 +96,21 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
      */
     private fun hookThemeTaskReceiver() {
         runCatching {
-            val clazz = "com.android.thememanager.service.ThemeTaskReceiver".toClass()
-            XposedBridge.hookAllMethods(clazz, "onReceive", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    val intent = (param.args.getOrNull(1) as? Intent) ?: return
-                    if (intent.action == "miui.intent.action.CLEAR_THEME_RUNTIME_DATA") {
+            val clazz = Reflect.loadClass("com.android.thememanager.service.ThemeTaskReceiver")
+            Reflect.declaredMethods(clazz, "onReceive").forEach { method ->
+                method.intercept { chain ->
+                    val intent = chain.args.getOrNull(1) as? Intent
+                    if (intent?.action == "miui.intent.action.CLEAR_THEME_RUNTIME_DATA") {
                         Log.w(
                             TAG,
                             "[ThemeCompat] block CLEAR_THEME_RUNTIME_DATA, skip RestoreDefault"
                         )
-                        param.result = null
+                        null
+                    } else {
+                        chain.proceed()
                     }
                 }
-            })
+            }
         }.onFailure { Log.w(TAG, "[ThemeCompat] ThemeTaskReceiver hook failed: $it") }
     }
 
@@ -127,80 +126,76 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
     private fun hookLargeIconRightsFile() {
         runCatching {
             val resourceClass =
-                "com.android.thememanager.basemodule.resource.model.Resource".toClass()
-            val taskClass = "com.android.thememanager.util.ApplyLargeIconTask".toClass()
+                Reflect.loadClass("com.android.thememanager.basemodule.resource.model.Resource")
+            val taskClass = Reflect.loadClass("com.android.thememanager.util.ApplyLargeIconTask")
             val getProductId = resourceClass.getMethod("getProductId")
             taskClass.declaredConstructors.forEach { ctor ->
-                XposedBridge.hookMethod(ctor, object : XC_MethodHook() {
-                    override fun afterHookedMethod(param: MethodHookParam) {
-                        runCatching {
-                            // 优先从构造参数中取 Resource，兼容字段名混淆变化
-                            val resource = param.args.firstOrNull { it != null && resourceClass.isInstance(it) }
-                                ?: param.thisObject!!.javaClass.declaredFields
-                                    .firstOrNull { it.type == resourceClass }
-                                    ?.let { field ->
-                                        field.isAccessible = true
-                                        field.get(param.thisObject)
-                                    }
-                                ?: return
-                            val productId = getProductId.invoke(resource) as? String
-                            if (productId.isNullOrEmpty()) return
-                            val rightsDir = File(
-                                "/storage/emulated/0/Android/data/com.android.thememanager" +
-                                    "/files/MIUI/theme/.data/rights/theme/"
-                            )
-                            if (!rightsDir.exists() && !rightsDir.mkdirs()) {
-                                Log.w(TAG, "[ThemeCompat] create rights dir failed: $rightsDir")
-                                return
+                ctor.isAccessible = true
+                ctor.intercept { chain ->
+                    val result = chain.proceed()
+                    val thisObject = chain.thisObject ?: return@intercept result
+                    runCatching {
+                        // 优先从构造参数中取 Resource，兼容字段名混淆变化
+                        val resource = chain.args.firstOrNull {
+                            it != null && resourceClass.isInstance(it)
+                        } ?: thisObject.javaClass.declaredFields
+                            .firstOrNull { it.type == resourceClass }
+                            ?.let { field ->
+                                field.isAccessible = true
+                                field.get(thisObject)
                             }
-                            val rightsFile = File(rightsDir, "$productId-largeicons.mra")
-                            if (!rightsFile.exists() && rightsFile.createNewFile()) {
-                                Log.w(TAG, "[ThemeCompat] created largeicons rights file: $rightsFile")
-                            }
+                            ?: return@runCatching
+                        val productId = getProductId.invoke(resource) as? String
+                        if (productId.isNullOrEmpty()) return@runCatching
+                        val rightsDir = File(
+                            "/storage/emulated/0/Android/data/com.android.thememanager" +
+                                "/files/MIUI/theme/.data/rights/theme/"
+                        )
+                        if (!rightsDir.exists() && !rightsDir.mkdirs()) {
+                            Log.w(TAG, "[ThemeCompat] create rights dir failed: $rightsDir")
+                            return@runCatching
+                        }
+                        val rightsFile = File(rightsDir, "$productId-largeicons.mra")
+                        if (!rightsFile.exists() && rightsFile.createNewFile()) {
+                            Log.w(TAG, "[ThemeCompat] created largeicons rights file: $rightsFile")
                         }
                     }
-                })
+                    result
+                }
             }
         }.onFailure { Log.w(TAG, "[ThemeCompat] LargeIcon rights file hook failed: $it") }
     }
 
     /**
-     * DiscountPriceView 中 (int,int) 签名的方法 → before 将两个价格参数
+     * DiscountPriceView 中 (int,int) 签名的方法 → 将两个价格参数
      *  全部置 0，隐藏划线价（WhatIsThis 同款语义）。
      */
     private fun hookDiscountPriceView() {
         runCatching {
-            val clazz = "com.android.thememanager.basemodule.views.DiscountPriceView".toClass()
+            val clazz = Reflect.loadClass("com.android.thememanager.basemodule.views.DiscountPriceView")
             clazz.declaredMethods.filter {
                 it.parameterCount == 2 && it.parameterTypes.all { t -> t == Int::class.javaPrimitiveType }
             }.forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[0] = 0
-                        param.args[1] = 0
-                    }
-                })
+                method.isAccessible = true
+                method.intercept { chain -> chain.proceed(arrayOf<Any?>(0, 0)) }
             }
         }.onFailure { Log.w(TAG, "[ThemeCompat] DiscountPriceView hook failed: $it") }
     }
 
     /**
-     * LargeIconDetailRecommendViewHolder 中 (int) 签名的方法 → before
-     *  将参数置 0（WhatIsThis 同款语义，去除推荐位价格显示）。
+     * LargeIconDetailRecommendViewHolder 中 (int) 签名的方法 → 将参数置 0
+     *  （WhatIsThis 同款语义，去除推荐位价格显示）。
      */
     private fun hookLargeIconRecommendHolder() {
         runCatching {
-            val clazz =
+            val clazz = Reflect.loadClass(
                 "com.android.thememanager.recommend.view.listview.viewholder.LargeIconDetailRecommendViewHolder"
-                    .toClass()
+            )
             clazz.declaredMethods.filter {
                 it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
             }.forEach { method ->
-                XposedBridge.hookMethod(method, object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        param.args[0] = 0
-                    }
-                })
+                method.isAccessible = true
+                method.intercept { chain -> chain.proceed(arrayOf<Any?>(0)) }
             }
         }.onFailure { Log.w(TAG, "[ThemeCompat] LargeIconRecommendHolder hook failed: $it") }
     }
@@ -208,18 +203,20 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
     /** AdInfoResponse#isAdValid → false，广告数据一律视为无效。 */
     private fun hookAdInfoResponse() {
         runCatching {
-            val clazz = "com.android.thememanager.basemodule.ad.model.AdInfoResponse".toClass()
-            XposedBridge.hookAllMethods(clazz, "isAdValid", XC_MethodReplacement.returnConstant(false))
+            val clazz = Reflect.loadClass("com.android.thememanager.basemodule.ad.model.AdInfoResponse")
+            Reflect.declaredMethods(clazz, "isAdValid").forEach { method ->
+                method.intercept { false }
+            }
         }.onFailure { Log.w(TAG, "[ThemeCompat] isAdValid hook failed: $it") }
     }
 
     /** MODIFIED: 付费小组件入口开关 → false（主题商店进程内）。 */
     private fun hookMamlPaidWidget() {
         runCatching {
-            val clazz = "com.miui.maml.widget.edit.MamlutilKt".toClass()
-            XposedBridge.hookAllMethods(
-                clazz, "themeManagerSupportPaidWidget", XC_MethodReplacement.returnConstant(false)
-            )
+            val clazz = Reflect.loadClass("com.miui.maml.widget.edit.MamlutilKt")
+            Reflect.declaredMethods(clazz, "themeManagerSupportPaidWidget").forEach { method ->
+                method.intercept { false }
+            }
         }.onFailure { Log.w(TAG, "[ThemeCompat] themeManagerSupportPaidWidget hook failed: $it") }
     }
 
@@ -233,18 +230,19 @@ object ThemeManagerEnhanceHooker : BaseHooker() {
             "com.android.thememanager.recommend.view.listview.viewholder.SelfRingtoneItemAdViewHolder",
         ).forEach { className ->
             runCatching {
-                val clazz = className.toClass()
+                val clazz = Reflect.loadClass(className)
                 clazz.declaredConstructors.forEach { ctor ->
-                    XposedBridge.hookMethod(ctor, object : XC_MethodHook() {
-                        override fun afterHookedMethod(param: MethodHookParam) {
-                            param.args.filterIsInstance<View>().forEach { view ->
-                                runCatching {
-                                    view.layoutParams = FrameLayout.LayoutParams(0, 0)
-                                    view.visibility = View.GONE
-                                }
+                    ctor.isAccessible = true
+                    ctor.intercept { chain ->
+                        val result = chain.proceed()
+                        chain.args.filterIsInstance<View>().forEach { view ->
+                            runCatching {
+                                view.layoutParams = FrameLayout.LayoutParams(0, 0)
+                                view.visibility = View.GONE
                             }
                         }
-                    })
+                        result
+                    }
                 }
             }.onFailure { Log.w(TAG, "[ThemeCompat] hide $className failed: $it") }
         }
