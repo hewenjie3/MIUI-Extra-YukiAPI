@@ -13,11 +13,9 @@ import android.util.Log
 import android.view.View
 import android.view.animation.PathInterpolator
 import android.widget.SeekBar
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.method
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.xposed.XposedHelpers
-import moe.chenxy.miuiextra.BuildConfig
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import java.util.WeakHashMap
 import kotlin.math.absoluteValue
@@ -39,7 +37,10 @@ import kotlin.math.absoluteValue
  * @author Chen
  * @since 2026-10-23
  */
-object ChenVolumePanelAnimator : BaseHooker() {
+object ChenVolumePanelAnimator {
+
+    /** 音量面板插件 ClassLoader，由 SystemUIPluginHook 捕获后注入 */
+    var classLoader: ClassLoader? = null
 
     private const val TAG = "Art_Chen"
     private const val PREFS_NAME = "chen_main_settings"
@@ -88,70 +89,78 @@ object ChenVolumePanelAnimator : BaseHooker() {
     private var animator: ValueAnimator? = null
     private var shift = 25f
 
-    override fun onHook() {
+    fun onHook() {
         loadPrefs()
         registerLiveSync()
 
         // 原生音量按键动效方法：每次音量键按下（含满/空边界）都会回调，是驱动动效的唯一入口。
         // 不额外 Hook onStateChangedH —— 它只在级别真正变化时回调，满/空时不会触发导致无动效。
-        val controller = "com.android.systemui.miui.volume.VolumePanelViewController".toClass()
+        val controller = Reflect.loadClass(
+            "com.android.systemui.miui.volume.VolumePanelViewController", classLoader
+        )
         runCatching {
-            controller.method { name = "performKeyAnimFromVolumeChange"; paramCount = 3 }.hook {
-                after {
-                    val isVolumeUp = this.args.getOrNull(1) as? Boolean ?: false
-                    runCatching { handle(this.instance, isVolumeUp) }
-                }
+            val method = Reflect.findMethod(controller, "performKeyAnimFromVolumeChange", paramCount = 3)
+            method.intercept { chain ->
+                val result = chain.proceed()
+                val isVolumeUp = chain.args.getOrNull(1) as? Boolean ?: false
+                runCatching { handle(chain.thisObject, isVolumeUp) }
+                result
             }
         }.onFailure { Log.w(TAG, "[VolumeAnim] hook performKeyAnimFromVolumeChange failed", it) }
 
         // 步进音量震动反馈：官方仅在「长按 / 到达边界」时震动，开关开启后为一档一档调整补上震动。
         // 音量键路径：performHapticFeedBack(isLongPress, isMax, isMin) 仅在「非长按且非边界」时官方不震。
         runCatching {
-            controller.method { name = "performHapticFeedBack"; paramCount = 3 }.hook {
-                after {
-                    runCatching {
-                        ensurePrefs()
-                        if (!stepHapticOn) return@runCatching
-                        val isLongPress = args.getOrNull(0) as? Boolean ?: return@runCatching
-                        val isMax = args.getOrNull(1) as? Boolean ?: return@runCatching
-                        val isMin = args.getOrNull(2) as? Boolean ?: return@runCatching
-                        // 长按 / 到达边界时官方已震动，避免重复触发
-                        if (isLongPress || isMax || isMin) return@runCatching
-                        fireKeyStepHaptic(this.instance)
-                    }
+            val method = Reflect.findMethod(controller, "performHapticFeedBack", paramCount = 3)
+            method.intercept { chain ->
+                val result = chain.proceed()
+                runCatching {
+                    ensurePrefs()
+                    if (!stepHapticOn) return@runCatching
+                    val isLongPress = chain.args.getOrNull(0) as? Boolean ?: return@runCatching
+                    val isMax = chain.args.getOrNull(1) as? Boolean ?: return@runCatching
+                    val isMin = chain.args.getOrNull(2) as? Boolean ?: return@runCatching
+                    // 长按 / 到达边界时官方已震动，避免重复触发
+                    if (isLongPress || isMax || isMin) return@runCatching
+                    fireKeyStepHaptic(chain.thisObject)
                 }
+                result
             }
         }.onFailure { Log.w(TAG, "[VolumeHaptic] hook performHapticFeedBack failed", it) }
 
         // 滑块拖动路径：onProgressChanged 官方只在到达边界时震动，开关开启后按「一级」变化补震。
         runCatching {
-            "com.android.systemui.miui.volume.VolumePanelViewController\$VolumeSeekBarChangeListener"
-                .toClass()
-                .method { name = "onProgressChanged"; paramCount = 3 }.hook {
-                    after {
-                        runCatching {
-                            ensurePrefs()
-                            if (!stepHapticOn) return@runCatching
-                            val seekBar = args.getOrNull(0) as? SeekBar ?: return@runCatching
-                            val progress = args.getOrNull(1) as? Int ?: return@runCatching
-                            val fromUser = args.getOrNull(2) as? Boolean ?: false
-                            // 仅用户拖动时触发，过滤面板回写 progress 造成的回调
-                            if (!fromUser) return@runCatching
-                            // 边界由官方震动，跳过
-                            if (progress <= seekBar.min || progress >= seekBar.max) return@runCatching
-                            val column = XposedHelpers.getObjectField(this.instance, "mColumn")
-                            val tracking = XposedHelpers.callMethod(column, "getTracking") as? Boolean ?: false
-                            if (!tracking) return@runCatching
-                            val level = progressToLevel(seekBar.max, progress)
-                            if (lastSliderLevels[this.instance] == level) return@runCatching
-                            lastSliderLevels[this.instance] = level
-                            val now = SystemClock.uptimeMillis()
-                            if (now - lastSliderHapticAt < MIN_STEP_HAPTIC_INTERVAL_MS) return@runCatching
-                            lastSliderHapticAt = now
-                            fireSliderStepHaptic(this.instance, seekBar)
-                        }
-                    }
+            val listenerClass = Reflect.loadClass(
+                "com.android.systemui.miui.volume.VolumePanelViewController\$VolumeSeekBarChangeListener",
+                classLoader
+            )
+            val method = Reflect.findMethod(listenerClass, "onProgressChanged", paramCount = 3)
+            method.intercept { chain ->
+                val result = chain.proceed()
+                runCatching {
+                    ensurePrefs()
+                    if (!stepHapticOn) return@runCatching
+                    val seekBar = chain.args.getOrNull(0) as? SeekBar ?: return@runCatching
+                    val progress = chain.args.getOrNull(1) as? Int ?: return@runCatching
+                    val fromUser = chain.args.getOrNull(2) as? Boolean ?: false
+                    // 仅用户拖动时触发，过滤面板回写 progress 造成的回调
+                    if (!fromUser) return@runCatching
+                    // 边界由官方震动，跳过
+                    if (progress <= seekBar.min || progress >= seekBar.max) return@runCatching
+                    val instance = chain.thisObject ?: return@runCatching
+                    val column = Reflect.getObjectField(instance, "mColumn")
+                    val tracking = Reflect.callMethod(column, "getTracking") as? Boolean ?: false
+                    if (!tracking) return@runCatching
+                    val level = progressToLevel(seekBar.max, progress)
+                    if (lastSliderLevels[instance] == level) return@runCatching
+                    lastSliderLevels[instance] = level
+                    val now = SystemClock.uptimeMillis()
+                    if (now - lastSliderHapticAt < MIN_STEP_HAPTIC_INTERVAL_MS) return@runCatching
+                    lastSliderHapticAt = now
+                    fireSliderStepHaptic(instance, seekBar)
                 }
+                result
+            }
         }.onFailure { Log.w(TAG, "[VolumeHaptic] hook onProgressChanged failed", it) }
 
         Log.w(TAG, "[VolumeAnim] native hooks installed, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
@@ -160,8 +169,8 @@ object ChenVolumePanelAnimator : BaseHooker() {
     /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步） */
     private fun registerLiveSync() {
         runCatching {
-            val app = XposedHelpers.callStaticMethod(
-                XposedHelpers.findClass("android.app.ActivityThread", null), "currentApplication"
+            val app = Reflect.callStaticMethod(
+                Reflect.loadClass("android.app.ActivityThread"), "currentApplication"
             ) as? Context ?: return
 
             val receiver = object : BroadcastReceiver() {
@@ -203,18 +212,18 @@ object ChenVolumePanelAnimator : BaseHooker() {
 
     private fun loadPrefs() {
         runCatching {
-            val prefs = XSharedPreferences(BuildConfig.APPLICATION_ID, PREFS_NAME)
-            prefs.reload()
-            animOn = prefs.getBoolean(KEY_ENABLE, false)
-            effectMode = prefs.getString(KEY_EFFECT, "0")?.toIntOrNull() ?: SHIFT_ONLY
-            stepHapticOn = prefs.getBoolean(KEY_STEP_HAPTIC, false)
+            val prefs = XposedRuntime.remotePreferences(PREFS_NAME)
+            animOn = prefs?.getBoolean(KEY_ENABLE, false) ?: false
+            effectMode = prefs?.getString(KEY_EFFECT, "0")?.toIntOrNull() ?: SHIFT_ONLY
+            stepHapticOn = prefs?.getBoolean(KEY_STEP_HAPTIC, false) ?: false
         }.onFailure { Log.w(TAG, "[VolumeAnim] load prefs failed", it) }
     }
 
-    private fun handle(instance: Any, isVolumeUp: Boolean) {
+    private fun handle(instance: Any?, isVolumeUp: Boolean) {
         ensurePrefs()
         if (!animOn) return
-        val view = XposedHelpers.getObjectField(instance, "mVolumeView") as? View ?: return
+        if (instance == null) return
+        val view = Reflect.getObjectField(instance, "mVolumeView") as? View ?: return
         // 仅对实际显示中的面板做动效：SystemUI 内存在两个 VolumePanelViewController 实例
         // （needShowDialog 不同），未显示实例的回调会与可见实例重复/反向触发。
         if (!view.isShown) return
@@ -236,8 +245,8 @@ object ChenVolumePanelAnimator : BaseHooker() {
 
     /** 读取活跃音量列的进度作为音量级别（增减方向判定用） */
     private fun activeLevel(instance: Any): Int = runCatching {
-        val column = XposedHelpers.callMethod(instance, "getActiveColumn")
-        (XposedHelpers.getObjectField(column, "slider") as SeekBar).progress
+        val column = Reflect.callMethod(instance, "getActiveColumn")
+        (Reflect.getObjectField(column, "slider") as SeekBar).progress
     }.getOrDefault(NO_LEVEL)
 
     private fun animate(view: View, top: Boolean) {
@@ -267,10 +276,11 @@ object ChenVolumePanelAnimator : BaseHooker() {
     }
 
     /** 音量键一档一档调整时的步进震动 */
-    private fun fireKeyStepHaptic(controller: Any) {
+    private fun fireKeyStepHaptic(controller: Any?) {
         runCatching {
-            val view = XposedHelpers.getObjectField(controller, "mVolumeView") as? View ?: return
-            val handler = XposedHelpers.getObjectField(controller, "mWorkerHandler")
+            if (controller == null) return
+            val view = Reflect.getObjectField(controller, "mVolumeView") as? View ?: return
+            val handler = Reflect.getObjectField(controller, "mWorkerHandler")
             performStepHaptic(handler, view, "key")
         }.onFailure { Log.w(TAG, "[VolumeHaptic] key step haptic failed", it) }
     }
@@ -279,9 +289,9 @@ object ChenVolumePanelAnimator : BaseHooker() {
     private fun fireSliderStepHaptic(listener: Any, view: View) {
         runCatching {
             // 内部类通过 this$0 持有外层面板实例，取其 mWorkerHandler；取不到时传 null（同线程内联执行）
-            val outer = runCatching { XposedHelpers.getObjectField(listener, "this\$0") }.getOrNull()
+            val outer = runCatching { Reflect.getObjectField(listener, "this\$0") }.getOrNull()
             val handler = outer?.let { c ->
-                runCatching { XposedHelpers.getObjectField(c, "mWorkerHandler") }.getOrNull()
+                runCatching { Reflect.getObjectField(c, "mWorkerHandler") }.getOrNull()
             }
             performStepHaptic(handler, view, "slider")
         }.onFailure { Log.w(TAG, "[VolumeHaptic] slider step haptic failed", it) }
@@ -289,8 +299,8 @@ object ChenVolumePanelAnimator : BaseHooker() {
 
     /** 复用官方震动入口，触感与长按音量键一致 */
     private fun performStepHaptic(handler: Any?, view: View, source: String) {
-        val util = "com.android.systemui.miui.volume.VolumeUtil".toClass()
-        XposedHelpers.callStaticMethod(util, "performHapticFeedback", handler, view, EFFECT_STEP_HAPTIC)
+        val util = Reflect.loadClass("com.android.systemui.miui.volume.VolumeUtil", classLoader)
+        Reflect.callStaticMethod(util, "performHapticFeedback", handler, view, EFFECT_STEP_HAPTIC)
     }
 
     /** 与官方 miui.systemui.util.VolumeUtils.progressToLevel 一致：progress(0..max) → 音量级别 */

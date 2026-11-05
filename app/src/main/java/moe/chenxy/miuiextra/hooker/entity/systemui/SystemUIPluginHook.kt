@@ -3,8 +3,9 @@ package moe.chenxy.miuiextra.hooker.entity.systemui
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.method
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 
 /**
  * 捕获 HyperOS4 SystemUI 插件(miui.systemui.plugin)的 ClassLoader，并在其中安装插件侧 Hook。
@@ -25,7 +26,7 @@ import moe.chenxy.miuiextra.xposed.method
  * @author Chen
  * @since 2026-10-23
  */
-object SystemUIPluginHook : BaseHooker() {
+object SystemUIPluginHook {
 
     private const val TAG = "Art_Chen"
 
@@ -38,21 +39,22 @@ object SystemUIPluginHook : BaseHooker() {
     @Volatile
     private var installed = false
 
-    override fun onHook() {
+    fun onHook() {
         Log.w(TAG, "[PluginHook] onHook start")
 
         // 主路径：原生插件 ClassLoader 创建入口
         runCatching {
-            "com.android.systemui.shared.plugins.PluginInstance\$PluginFactory".toClass()
-                .method { name = "createClassLoader" }.hook {
-                    after {
-                        val result = this.result
-                        if (result is ClassLoader) {
-                            runCatching { installPluginHooker(result) }
-                                .onFailure { Log.w(TAG, "[PluginHook] capture from createClassLoader failed", it) }
-                        }
-                    }
+            val factoryClass =
+                Reflect.loadClass("com.android.systemui.shared.plugins.PluginInstance\$PluginFactory")
+            val method = Reflect.findMethod(factoryClass, "createClassLoader")
+            method.intercept { chain ->
+                val result = chain.proceed()
+                if (result is ClassLoader) {
+                    runCatching { installPluginHooker(result) }
+                        .onFailure { Log.w(TAG, "[PluginHook] capture from createClassLoader failed", it) }
                 }
+                result
+            }
             Log.w(TAG, "[PluginHook] createClassLoader hooked")
         }.onFailure { Log.w(TAG, "[PluginHook] hook createClassLoader failed", it) }
 
@@ -83,14 +85,17 @@ object SystemUIPluginHook : BaseHooker() {
         if (!canLoadProbe(loader)) return
         installed = true
         Log.w(TAG, "[PluginHook] plugin loader captured: $loader")
-        ChenVolumePanelAnimator.appClassLoader = loader
-        loadHooker(ChenVolumePanelAnimator)
+        ChenVolumePanelAnimator.classLoader = loader
+        ChenVolumePanelAnimator.onHook()
     }
 
     /** 从 PluginInstanceInjector.sClassLoaders 静态表中找出插件 ClassLoader */
     private fun captureFromInjector() {
         val injector = runCatching {
-            Class.forName(INJECTOR_CLASS, false, appClassLoader ?: javaClass.classLoader)
+            Reflect.loadClass(
+                INJECTOR_CLASS,
+                XposedRuntime.classLoader ?: javaClass.classLoader
+            )
         }.getOrNull() ?: return
 
         runCatching {
