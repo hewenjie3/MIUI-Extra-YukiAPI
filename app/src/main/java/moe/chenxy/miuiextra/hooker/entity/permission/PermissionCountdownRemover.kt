@@ -3,11 +3,9 @@ package moe.chenxy.miuiextra.hooker.entity.permission
 import android.os.CountDownTimer
 import android.os.Handler
 import android.util.Log
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.method
-import moe.chenxy.miuiextra.xposed.toClassOrNull
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.BuildConfig
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 
 /**
  * 去除权限确认类弹窗的"读秒"等待。
@@ -22,7 +20,7 @@ import moe.chenxy.miuiextra.BuildConfig
  *
  * 仅对权限相关倒计时生效，避免误伤锁屏重试、SOS、分辨率切换等倒计时。
  */
-object PermissionCountdownRemover : BaseHooker() {
+object PermissionCountdownRemover {
 
     private const val TAG = "ChenPermCd"
 
@@ -35,7 +33,7 @@ object PermissionCountdownRemover : BaseHooker() {
         "permcenter", "permission", "privacy", "revoc", "accessib", "notificationaccess"
     )
 
-    override fun onHook() {
+    fun onHook() {
         hookInterceptFragment()
         hookCountDownTimer()
     }
@@ -49,19 +47,18 @@ object PermissionCountdownRemover : BaseHooker() {
      */
     private fun hookInterceptFragment() {
         runCatching {
-            INTERCEPT_FRAGMENT.toClassOrNull()?.method {
-                name = "f0"
-                paramCount = 0
-            }?.hook {
-                after {
-                    val fragment = this.instance ?: return@after
-                    if (!isEnabled()) return@after
-                    runCatching {
-                        (findField(fragment, "b") as? Handler)?.removeCallbacksAndMessages(null)
-                    }.onFailure { Log.w(TAG, "cancel intercept countdown failed", it) }
-                    this.result = 0
-                    Log.w(TAG, "intercept countdown skipped: ${fragment.javaClass.name}")
-                }
+            val fragmentClass = Reflect.loadClassOrNull(INTERCEPT_FRAGMENT) ?: return
+            val f0 = Reflect.findMethod(fragmentClass, "f0", paramCount = 0)
+            f0.intercept { chain ->
+                val result = chain.proceed()
+                val fragment = chain.thisObject ?: return@intercept result
+                if (!isEnabled()) return@intercept result
+                runCatching {
+                    (Reflect.getObjectField(fragment, "b") as? Handler)
+                        ?.removeCallbacksAndMessages(null)
+                }.onFailure { Log.w(TAG, "cancel intercept countdown failed", it) }
+                Log.w(TAG, "intercept countdown skipped: ${fragment.javaClass.name}")
+                0
             }
             Log.w(TAG, "hooked InterceptBaseFragment.f0")
         }.onFailure { Log.w(TAG, "hook InterceptBaseFragment.f0 failed: $it") }
@@ -72,24 +69,24 @@ object PermissionCountdownRemover : BaseHooker() {
      */
     private fun hookCountDownTimer() {
         runCatching {
-            "android.os.CountDownTimer".toClassOrNull()?.method {
-                name = "start"
-                paramCount = 0
-            }?.hook {
-                before {
-                    if (!isEnabled()) return@before
-                    val instance = this.instance ?: return@before
+            val timerClass = Reflect.loadClassOrNull("android.os.CountDownTimer") ?: return
+            val start = Reflect.findMethod(timerClass, "start", paramCount = 0)
+            start.intercept { chain ->
+                val instance = chain.thisObject
+                if (instance != null && isEnabled()) {
                     val className = instance.javaClass.name
                     val lower = className.lowercase()
-                    if (KEYWORDS.none { lower.contains(it) }) return@before
-                    runCatching {
-                        CountDownTimer::class.java
-                            .getDeclaredField("mMillisInFuture")
-                            .apply { isAccessible = true }
-                            .setLong(instance, 0L)
-                        Log.w(TAG, "countdown skipped: $className")
-                    }.onFailure { Log.w(TAG, "skip countdown failed: $className", it) }
+                    if (KEYWORDS.any { lower.contains(it) }) {
+                        runCatching {
+                            CountDownTimer::class.java
+                                .getDeclaredField("mMillisInFuture")
+                                .apply { isAccessible = true }
+                                .setLong(instance, 0L)
+                            Log.w(TAG, "countdown skipped: $className")
+                        }.onFailure { Log.w(TAG, "skip countdown failed: $className", it) }
+                    }
                 }
+                chain.proceed()
             }
             Log.w(TAG, "hooked CountDownTimer.start")
         }.onFailure { Log.w(TAG, "hook CountDownTimer.start failed: $it") }
@@ -98,28 +95,11 @@ object PermissionCountdownRemover : BaseHooker() {
     /**
      * 读取设置页开关，默认开启。
      *
-     * 每次都新建 [XSharedPreferences] 实例重新解析文件：部分 LSPosed 实现下
-     * 常驻进程里 `reload()` 不会刷新缓存，会导致开关改了却不生效。
+     * libxposed 远程配置由框架实时同步，每次读取均为最新值，无需像旧的
+     * XSharedPreferences 那样重新解析文件。
      */
-    private fun isEnabled(): Boolean {
-        return runCatching {
-            XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_main_settings")
-                .getBoolean(PREF_SKIP_COUNTDOWN, true)
-        }.getOrDefault(true)
-    }
-
-    /**
-     * 沿类继承链查找字段，兼容 Fragment 子类访问基类私有字段。
-     */
-    private fun findField(instance: Any, name: String): Any? {
-        var clazz: Class<*>? = instance.javaClass
-        while (clazz != null && clazz != Any::class.java) {
-            try {
-                return clazz.getDeclaredField(name).apply { isAccessible = true }.get(instance)
-            } catch (_: NoSuchFieldException) {
-                clazz = clazz.superclass
-            }
-        }
-        return null
-    }
+    private fun isEnabled(): Boolean = runCatching {
+        XposedRuntime.remotePreferences("chen_main_settings")
+            ?.getBoolean(PREF_SKIP_COUNTDOWN, true) ?: true
+    }.getOrDefault(true)
 }
