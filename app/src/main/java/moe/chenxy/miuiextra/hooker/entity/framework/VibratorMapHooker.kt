@@ -1,24 +1,19 @@
 package moe.chenxy.miuiextra.hooker.entity.framework
 
 import android.os.VibrationEffect
-import moe.chenxy.miuiextra.xposed.BaseHooker
-import moe.chenxy.miuiextra.xposed.method
-import moe.chenxy.miuiextra.xposed.type.FloatType
-import moe.chenxy.miuiextra.xposed.type.LongType
-import moe.chenxy.miuiextra.xposed.XSharedPreferences
-import moe.chenxy.miuiextra.xposed.XposedHelpers
-import moe.chenxy.miuiextra.BuildConfig
-import moe.chenxy.miuiextra.hooker.entity.SystemHooker
 import moe.chenxy.miuiextra.utils.ChenUtils
+import moe.chenxy.miuiextra.xposed.Reflect
+import moe.chenxy.miuiextra.xposed.XposedRuntime
+import moe.chenxy.miuiextra.xposed.intercept
 
-object VibratorMapHooker : BaseHooker(){
-    private val vibratorPrefs =
-        XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_vibrator_settings")
-    private val vibratorEffectPrefs =
-        XSharedPreferences(BuildConfig.APPLICATION_ID, "chen_vibrator_effect_settings")
+object VibratorMapHooker {
+    private val vibratorPrefs
+        get() = XposedRuntime.remotePreferences("chen_vibrator_settings")
+    private val vibratorEffectPrefs
+        get() = XposedRuntime.remotePreferences("chen_vibrator_effect_settings")
+
     private var mLastPerformEffect: Long = 0
-    private var mEffectMap = HashMap<Int, Int>()
-    private var mFirstInit = true
+    private val mEffectMap = HashMap<Int, Int>()
 
     /**
      * NativeWrapper#perform 是否支持 stepId 参数（HyperOS4 新增）
@@ -27,128 +22,130 @@ object VibratorMapHooker : BaseHooker(){
     private var mSupportPerformStepId: Boolean? = null
 
     /** android.os.vibrator.PrebakedSegment（隐藏类），HyperOS4 用它触发预置振动效果 */
-    private val prebakedSegmentClass by lazy { "android.os.vibrator.PrebakedSegment".toClass() }
+    private val prebakedSegmentClass by lazy {
+        Reflect.loadClass("android.os.vibrator.PrebakedSegment")
+    }
+
+    private val longType = java.lang.Long.TYPE
+    private val floatType = java.lang.Float.TYPE
 
     @Volatile
     var needRemap = false
-    override fun onHook() {
+
+    fun onHook() {
         // HyperOS4(Android17) 调整了振动相关方法签名，先探测系统实际签名再注册 Hook
-        val vibratorController = "com.android.server.vibrator.VibratorController".toClass()
-        val prebakedSegmentClass = "android.os.vibrator.PrebakedSegment".toClass()
+        val vibratorController = Reflect.loadClass("com.android.server.vibrator.VibratorController")
         // 新签名：on(long vibrationId, long stepId, long milliseconds)
-        val isNewVibratorOn =
-            ChenUtils.hasMethodSignature(vibratorController, "on", LongType, LongType, LongType)
+        val isNewVibratorOn = ChenUtils.hasMethodSignature(
+            vibratorController, "on", longType, longType, longType
+        )
         // 新签名：on(long vibrationId, long stepId, PrebakedSegment)
-        val isNewPrebakedOn =
-            ChenUtils.hasMethodSignature(
-                vibratorController, "on", LongType, LongType, prebakedSegmentClass
-            )
+        val isNewPrebakedOn = ChenUtils.hasMethodSignature(
+            vibratorController, "on", longType, longType, prebakedSegmentClass
+        )
 
-        vibratorController.apply {
-            // Hook for Normal Vibrator Remap
-            // 旧签名：on(long milliseconds, long vibrationId)
-            method {
-                name = "on"
-                if (isNewVibratorOn) param(LongType, LongType, LongType)
-                else param(LongType, LongType)
-            }.hook {
-                before {
-                    // 新签名中 milliseconds 为第 3 个参数，第 1、2 个参数分别为 vibrationId、stepId
-                    val millis =
-                        if (isNewVibratorOn) this.args[2] as Long else this.args[0] as Long
-                    val vibrationId =
-                        if (isNewVibratorOn) this.args[0] as Long else this.args[1] as Long
-                    val stepId = if (isNewVibratorOn) this.args[1] as Long else 0L
-                    vibratorPrefs.reload()
-                    needRemap =
-                        vibratorPrefs.getBoolean("enable_vibrator_remap", false) && millis < 500
+        // Hook for Normal Vibrator Remap
+        // 旧签名：on(long milliseconds, long vibrationId)
+        val onMillis = Reflect.findMethod(
+            vibratorController, "on",
+            parameterTypes = if (isNewVibratorOn) {
+                arrayOf(longType, longType, longType)
+            } else {
+                arrayOf(longType, longType)
+            }
+        )
+        onMillis.intercept { chain ->
+            // 新签名中 milliseconds 为第 3 个参数，第 1、2 个参数分别为 vibrationId、stepId
+            val args = chain.args
+            val millis = if (isNewVibratorOn) args[2] as Long else args[0] as Long
+            val vibrationId = if (isNewVibratorOn) args[0] as Long else args[1] as Long
+            val stepId = if (isNewVibratorOn) args[1] as Long else 0L
+            needRemap =
+                getBoolean(vibratorPrefs, "enable_vibrator_remap", false) && millis < 500
 
-                    if (needRemap) {
-                        val id = mapMillisRangeToID(millis)
-                        if (id != -1L) {
-                            vibratorPerformEffect(this.instance, id, getRemapStrength(), vibrationId, stepId)
-                            this.result = 0L
-                        }
-                    }
+            if (needRemap) {
+                val id = mapMillisRangeToID(millis)
+                if (id != -1L) {
+                    val instance = chain.thisObject ?: return@intercept chain.proceed()
+                    vibratorPerformEffect(instance, id, getRemapStrength(), vibrationId, stepId)
+                    return@intercept 0L
                 }
             }
-
-            // Remap Prebaked Vibrate
-            // 旧签名：on(PrebakedSegment, long)
-            method {
-                name = "on"
-                if (isNewPrebakedOn) param(LongType, LongType, prebakedSegmentClass)
-                else param(prebakedSegmentClass, LongType)
-            }.hook {
-                before {
-                    initEffectMap()
-                    if (vibratorEffectPrefs.getBoolean("enable_vibrator_effect_remap", false)) {
-                        // TODO: [修改] 新签名中 PrebakedSegment 为第 3 个参数
-                        val mPrebakedSegment =
-                            if (isNewPrebakedOn) this.args[2] else this.args[0]
-                        val effectId =
-                            XposedHelpers.callMethod(mPrebakedSegment, "getEffectId") as Int
-
-                        if (mEffectMap.containsKey(effectId)) {
-                            // TODO: [修改] PrebakedSegment 为可变对象，直接改写其 mEffectId 字段即可，无需回写 args
-                            XposedHelpers.setObjectField(
-                                mPrebakedSegment,
-                                "mEffectId",
-                                mEffectMap[effectId]
-                            )
-                        }
-                    }
-                }
-            }
-
-            // This fixed Kernel Panic on Xiaomi 13 Ultra issue
-            method {
-                name = "setAmplitude"
-                param(FloatType)
-            }.hook {
-                before {
-                    if (needRemap) {
-                        this.result = null
-                    }
-                }
-            }
+            chain.proceed()
         }
 
-        // TODO: [修改] HyperOS4(Android17) 中 startVibrating 由 startVibrating(long) 变为 startVibrating(long, float)
-        val setAmplitudeStep = "com.android.server.vibrator.SetAmplitudeVibratorStep".toClass()
-        val isNewStartVibrating =
-            ChenUtils.hasMethodSignature(setAmplitudeStep, "startVibrating", LongType, FloatType)
-        setAmplitudeStep.method {
-            name = "startVibrating"
-            if (isNewStartVibrating) param(LongType, FloatType) else param(LongType)
-        }.hook {
-            before {
-                // 新旧签名中第 1 个参数均为振动时长
-                val millis = this.args[0] as Long
-                if (vibratorPrefs.hasFileChanged()) {
-                    vibratorPrefs.reload()
-                }
-                needRemap =
-                    vibratorPrefs.getBoolean("enable_vibrator_remap", false) && millis < 500
+        // Remap Prebaked Vibrate
+        // 旧签名：on(PrebakedSegment, long)
+        val onPrebaked = Reflect.findMethod(
+            vibratorController, "on",
+            parameterTypes = if (isNewPrebakedOn) {
+                arrayOf(longType, longType, prebakedSegmentClass)
+            } else {
+                arrayOf(prebakedSegmentClass, longType)
+            }
+        )
+        onPrebaked.intercept { chain ->
+            val args = chain.args
+            initEffectMap()
+            if (getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)) {
+                // 新签名中 PrebakedSegment 为第 3 个参数
+                val segment = if (isNewPrebakedOn) args[2] else args[0]
+                val effectId = Reflect.callMethod(segment, "getEffectId") as Int
 
-                // HyperOS4(Android17) 振动链路不再经过 VibratorController#on，
-                // 重映射改在 SetAmplitudeVibratorStep#startVibrating 内执行；
-                // instance 的 vibrator 字段为 HalVibrator，运行时实现是 VintfHalVibrator$DefaultHalVibrator
-                if (needRemap) {
-                    val mappedId = mapMillisRangeToID(millis)
-                    if (mappedId != -1L) {
-                        val halVibrator = XposedHelpers.getObjectField(this.instance, "vibrator")
-                        if (halVibrator != null) {
-                            val vibration = XposedHelpers.callMethod(this.instance, "getVibration")
-                            val vibrationId = XposedHelpers.getLongField(vibration, "id")
-                            // stepId 取 0，与旧路径 legacy 分支保持一致
-                            val strength = getRemapStrength()
-                            vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
-                            this.result = 0L
-                        }
+                if (mEffectMap.containsKey(effectId)) {
+                    // PrebakedSegment 为可变对象，直接改写其 mEffectId 字段即可
+                    Reflect.setObjectField(segment, "mEffectId", mEffectMap[effectId])
+                }
+            }
+            chain.proceed()
+        }
+
+        // This fixed Kernel Panic on Xiaomi 13 Ultra issue
+        val setAmplitude = Reflect.findMethod(
+            vibratorController, "setAmplitude", parameterTypes = arrayOf(floatType)
+        )
+        setAmplitude.intercept { chain ->
+            if (needRemap) null else chain.proceed()
+        }
+
+        // HyperOS4(Android17) 中 startVibrating 由 startVibrating(long) 变为 startVibrating(long, float)
+        val setAmplitudeStep = Reflect.loadClass("com.android.server.vibrator.SetAmplitudeVibratorStep")
+        val isNewStartVibrating = ChenUtils.hasMethodSignature(
+            setAmplitudeStep, "startVibrating", longType, floatType
+        )
+        val startVibrating = Reflect.findMethod(
+            setAmplitudeStep, "startVibrating",
+            parameterTypes = if (isNewStartVibrating) {
+                arrayOf(longType, floatType)
+            } else {
+                arrayOf(longType)
+            }
+        )
+        startVibrating.intercept { chain ->
+            // 新旧签名中第 1 个参数均为振动时长
+            val millis = chain.args[0] as Long
+            needRemap =
+                getBoolean(vibratorPrefs, "enable_vibrator_remap", false) && millis < 500
+
+            // HyperOS4(Android17) 振动链路不再经过 VibratorController#on，
+            // 重映射改在 SetAmplitudeVibratorStep#startVibrating 内执行；
+            // instance 的 vibrator 字段为 HalVibrator，运行时实现是 VintfHalVibrator$DefaultHalVibrator
+            if (needRemap) {
+                val mappedId = mapMillisRangeToID(millis)
+                if (mappedId != -1L) {
+                    val instance = chain.thisObject ?: return@intercept chain.proceed()
+                    val halVibrator = Reflect.getObjectField(instance, "vibrator")
+                    if (halVibrator != null) {
+                        val vibration = Reflect.callMethod(instance, "getVibration")
+                        val vibrationId = Reflect.getLongField(vibration, "id")
+                        // stepId 取 0，与旧路径 legacy 分支保持一致
+                        val strength = getRemapStrength()
+                        vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
+                        return@intercept 0L
                     }
                 }
             }
+            chain.proceed()
         }
 
         // HyperOS4(Android17) 的 prebaked 振动链路同样绕过 VibratorController，
@@ -159,45 +156,41 @@ object VibratorMapHooker : BaseHooker(){
         // 两条路径均探测注册，互不影响：老系统走 startVibrating，HyperOS4 走 play
         val remapSegment: (Any) -> Unit = remapSegment@{ segment ->
             initEffectMap()
-            if (vibratorPrefs.hasFileChanged()) {
-                vibratorPrefs.reload()
-            }
-            val remapEnabled = vibratorPrefs.getBoolean("enable_vibrator_remap", false)
+            val remapEnabled = getBoolean(vibratorPrefs, "enable_vibrator_remap", false)
             val effectRemapEnabled =
-                vibratorEffectPrefs.getBoolean("enable_vibrator_effect_remap", false)
+                getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)
 
             // 强度滑条同步写入 PrebakedSegment.mEffectStrength（日常触感几乎全为
             // prebaked 效果，任一震动重映射开关开启时即生效）
             if (remapEnabled || effectRemapEnabled) {
                 // 滑条 1-3（弱/标准/强）→ 框架 EFFECT_STRENGTH_LIGHT/MEDIUM/STRONG（0-2）
-                val strength = (vibratorPrefs.getInt("vibrator_remap_strength", 2) - 1)
+                val strength = (getInt(vibratorPrefs, "vibrator_remap_strength", 2) - 1)
                     .coerceIn(0, 2)
                 runCatching {
-                    XposedHelpers.setIntField(segment, "mEffectStrength", strength)
+                    Reflect.setIntField(segment, "mEffectStrength", strength)
                 }
             }
 
             if (!effectRemapEnabled) {
                 return@remapSegment
             }
-            val effectId = XposedHelpers.callMethod(segment, "getEffectId") as Int
+            val effectId = Reflect.callMethod(segment, "getEffectId") as Int
             if (mEffectMap.containsKey(effectId)) {
-                XposedHelpers.setObjectField(segment, "mEffectId", mEffectMap[effectId])
+                Reflect.setObjectField(segment, "mEffectId", mEffectMap[effectId])
             }
         }
         var prebakedHookRegistered = false
 
         // 路径1：AOSP 老结构 PrebakedVibratorStep#startVibrating()
         try {
-            val prebakedStep = "com.android.server.vibrator.PrebakedVibratorStep".toClass()
+            val prebakedStep = Reflect.loadClass("com.android.server.vibrator.PrebakedVibratorStep")
             if (ChenUtils.hasMethodSignature(prebakedStep, "startVibrating")) {
-                prebakedStep.method {
-                    name = "startVibrating"
-                    emptyParam()
-                }.hook {
-                    before {
-                        findPrebakedSegment(this.instance)?.let(remapSegment)
-                    }
+                val method = Reflect.findMethod(
+                    prebakedStep, "startVibrating", parameterTypes = emptyArray()
+                )
+                method.intercept { chain ->
+                    findPrebakedSegment(chain.thisObject)?.let(remapSegment)
+                    chain.proceed()
                 }
                 prebakedHookRegistered = true
             }
@@ -208,15 +201,14 @@ object VibratorMapHooker : BaseHooker(){
         if (!prebakedHookRegistered) {
             try {
                 val miuiPrebakedStep =
-                    "com.android.server.vibrator.PerformPrebakedVibratorStep".toClass()
+                    Reflect.loadClass("com.android.server.vibrator.PerformPrebakedVibratorStep")
                 if (ChenUtils.hasMethodSignature(miuiPrebakedStep, "play")) {
-                    miuiPrebakedStep.method {
-                        name = "play"
-                        emptyParam()
-                    }.hook {
-                        before {
-                            findComposedPrebakedSegments(this.instance).forEach(remapSegment)
-                        }
+                    val method = Reflect.findMethod(
+                        miuiPrebakedStep, "play", parameterTypes = emptyArray<Class<*>>()
+                    )
+                    method.intercept { chain ->
+                        findComposedPrebakedSegments(chain.thisObject).forEach(remapSegment)
+                        chain.proceed()
                     }
                     prebakedHookRegistered = true
                 }
@@ -224,7 +216,6 @@ object VibratorMapHooker : BaseHooker(){
             }
         }
     }
-
 
     /**
      * 重映射振动强度为用户可配置项
@@ -234,33 +225,32 @@ object VibratorMapHooker : BaseHooker(){
      *
      * @return 生效的 effectStrength
      */
-    private fun getRemapStrength(): Long {
-        vibratorPrefs.reload()
-        return (vibratorPrefs.getInt("vibrator_remap_strength", 2) - 1)
+    private fun getRemapStrength(): Long =
+        (getInt(vibratorPrefs, "vibrator_remap_strength", 2) - 1)
             .coerceIn(0, 2).toLong()
-    }
 
     private fun mapMillisRangeToID(millis: Long): Long {
         // Default to VibrationEffect.CLICK
         return when (millis) {
-            in 1..10 -> vibratorPrefs.getString("map_range_1_10", "5")!!.toLong()
-            in 11..20 -> vibratorPrefs.getString("map_range_11_20", "7")!!.toLong()
-            in 21..40 -> vibratorPrefs.getString("map_range_21_40", "8")!!.toLong()
-            in 41..70 -> vibratorPrefs.getString("map_range_41_70", "3")!!.toLong()
-            in 71..500 -> vibratorPrefs.getString("map_range_71_500", "1")!!.toLong()
+            in 1..10 -> getString(vibratorPrefs, "map_range_1_10", "5")!!.toLong()
+            in 11..20 -> getString(vibratorPrefs, "map_range_11_20", "7")!!.toLong()
+            in 21..40 -> getString(vibratorPrefs, "map_range_21_40", "8")!!.toLong()
+            in 41..70 -> getString(vibratorPrefs, "map_range_41_70", "3")!!.toLong()
+            in 71..500 -> getString(vibratorPrefs, "map_range_71_500", "1")!!.toLong()
             else -> VibrationEffect.EFFECT_CLICK.toLong()
         }
     }
 
     /**
-     * MODIFIED: 从 VibratorStep 实例中取出 PrebakedSegment，字段名做防御性探测
+     * 从 VibratorStep 实例中取出 PrebakedSegment，字段名做防御性探测
      *  （优先 AOSP 标准字段名 segment，失败则按字段类型遍历匹配）。
      *
      * @return PrebakedSegment 实例，探测失败返回 null
      */
-    private fun findPrebakedSegment(stepInstance: Any): Any? {
+    private fun findPrebakedSegment(stepInstance: Any?): Any? {
+        if (stepInstance == null) return null
         return try {
-            XposedHelpers.getObjectField(stepInstance, "segment")
+            Reflect.getObjectField(stepInstance, "segment")
         } catch (e: Throwable) {
             try {
                 stepInstance.javaClass.declaredFields.firstOrNull {
@@ -276,24 +266,24 @@ object VibratorMapHooker : BaseHooker(){
     }
 
     /**
-     * MODIFIED: 从 PerformPrebakedVibratorStep 实例中提取待执行的 PrebakedSegment 列表。
+     * 从 PerformPrebakedVibratorStep 实例中提取待执行的 PrebakedSegment 列表。
      *  HyperOS4 中该 step 持有 VibrationEffect$Composed（含 segments 列表），
      *  此处沿类继承链探测 Composed 类型字段，取出其中全部 PrebakedSegment。
      *
      * @return PrebakedSegment 实例列表，探测失败返回空列表
      */
-    private fun findComposedPrebakedSegments(stepInstance: Any): List<Any> {
+    private fun findComposedPrebakedSegments(stepInstance: Any?): List<Any> {
+        if (stepInstance == null) return emptyList()
         val result = ArrayList<Any>(4)
         try {
-            val composedClass = "android.os.VibrationEffect\$Composed".toClass()
+            val composedClass = Reflect.loadClass("android.os.VibrationEffect\$Composed")
             var clazz: Class<*>? = stepInstance.javaClass
             while (clazz != null) {
                 clazz.declaredFields.forEach { field ->
                     if (field.type == composedClass) {
                         field.isAccessible = true
                         val composed = field.get(stepInstance) ?: return@forEach
-                        val segments =
-                            XposedHelpers.callMethod(composed, "getSegments") as? List<*>
+                        val segments = Reflect.callMethod(composed, "getSegments") as? List<*>
                         segments?.forEach { segment ->
                             if (segment != null && prebakedSegmentClass.isInstance(segment)) {
                                 result.add(segment)
@@ -309,17 +299,13 @@ object VibratorMapHooker : BaseHooker(){
     }
 
     private fun initEffectMap() {
-        if (vibratorEffectPrefs.hasFileChanged() || mFirstInit) {
-            vibratorEffectPrefs.reload()
-            mEffectMap.clear()
-            val set = vibratorEffectPrefs.getStringSet("chen_vibrator_effect_map_list", null)
-            if (set != null) {
-                for (str in set) {
-                    val arr = str.split(",")
-                    mEffectMap[arr[0].toInt()] = arr[1].toInt()
-                }
+        mEffectMap.clear()
+        val set = getStringSet(vibratorEffectPrefs, "chen_vibrator_effect_map_list")
+        if (set != null) {
+            for (str in set) {
+                val arr = str.split(",")
+                mEffectMap[arr[0].toInt()] = arr[1].toInt()
             }
-            mFirstInit = false
         }
     }
 
@@ -335,50 +321,73 @@ object VibratorMapHooker : BaseHooker(){
             return
         }
 
-        val longClass = Long::class.javaPrimitiveType!!
-
         // HyperOS4(Android17) 的 HalVibrator 运行时实现为 VintfHalVibrator$DefaultHalVibrator，
         // 它没有旧版 VibratorController 的 mNativeWrapper 字段，而是提供
         // on(long vibrationId, long stepId, PrebakedSegment) 入口，
         // 其内部最终调用 IVibrator#perform(effectId, effectStrength)，语义与旧 NativeWrapper#perform 一致
-        if (ChenUtils.hasMethodSignature(thiz.javaClass, "on", longClass, longClass, prebakedSegmentClass)) {
+        if (ChenUtils.hasMethodSignature(
+                thiz.javaClass, "on", longType, longType, prebakedSegmentClass
+            )
+        ) {
             val segmentConstructor = prebakedSegmentClass.getDeclaredConstructor(
-                Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType, Int::class.javaPrimitiveType
+                Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType
             ).apply { isAccessible = true }
             // 参数顺序：effectId, shouldFallback, effectStrength
-            val segment = segmentConstructor.newInstance(effectId.toInt(), false, effectStrength.toInt())
-            XposedHelpers.callMethod(
+            val segment =
+                segmentConstructor.newInstance(effectId.toInt(), false, effectStrength.toInt())
+            Reflect.callMethodExact(
                 thiz, "on",
-                arrayOf<Class<*>?>(longClass, longClass, prebakedSegmentClass),
+                arrayOf<Class<*>?>(longType, longType, prebakedSegmentClass),
                 vibrationId, stepId, segment
             )
             return
         }
 
-        val nativeWrapper: Any = XposedHelpers.getObjectField(
-            thiz,
-            "mNativeWrapper"
-        )!!
+        val nativeWrapper: Any = Reflect.getObjectField(thiz, "mNativeWrapper")!!
 
         // HyperOS4(Android17) 的 NativeWrapper#perform 新增了 stepId 参数：
         // 新签名 perform(long, long, long, long)，旧签名 perform(long, long, long)，此处自适应
         val supportStepId = mSupportPerformStepId ?: ChenUtils.hasMethodSignature(
-            nativeWrapper.javaClass, "perform", longClass, longClass, longClass, longClass
+            nativeWrapper.javaClass, "perform", longType, longType, longType, longType
         ).also { mSupportPerformStepId = it }
 
         if (supportStepId) {
-            XposedHelpers.callMethod(
+            Reflect.callMethodExact(
                 nativeWrapper, "perform", arrayOf<Class<*>?>(
-                    longClass, longClass, longClass, longClass
+                    longType, longType, longType, longType
                 ), effectId, effectStrength, vibrationId, stepId
             )
         } else {
-            XposedHelpers.callMethod(
+            Reflect.callMethodExact(
                 nativeWrapper, "perform", arrayOf<Class<*>?>(
-                    longClass, longClass, longClass
+                    longType, longType, longType
                 ), effectId, effectStrength, vibrationId
             )
         }
         mLastPerformEffect = System.currentTimeMillis()
     }
+
+    private fun getBoolean(
+        prefs: android.content.SharedPreferences?,
+        key: String,
+        def: Boolean,
+    ): Boolean = prefs?.getBoolean(key, def) ?: def
+
+    private fun getInt(
+        prefs: android.content.SharedPreferences?,
+        key: String,
+        def: Int,
+    ): Int = prefs?.getInt(key, def) ?: def
+
+    private fun getString(
+        prefs: android.content.SharedPreferences?,
+        key: String,
+        def: String?,
+    ): String? = prefs?.getString(key, def) ?: def
+
+    private fun getStringSet(
+        prefs: android.content.SharedPreferences?,
+        key: String,
+    ): Set<String>? = prefs?.getStringSet(key, null)
 }

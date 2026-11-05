@@ -3,7 +3,6 @@ package moe.chenxy.miuiextra.hooker.entity
 import moe.chenxy.miuiextra.hooker.entity.framework.SystemGestureRelayHooker
 import moe.chenxy.miuiextra.hooker.entity.framework.VibratorMapHooker
 import moe.chenxy.miuiextra.hooker.entity.theme.ThemeDrmBypass
-import moe.chenxy.miuiextra.xposed.BaseHooker
 
 /**
  * system_server 侧 Hook 入口。
@@ -13,11 +12,11 @@ import moe.chenxy.miuiextra.xposed.BaseHooker
  * @author Art_Chen
  * @since 2026-10-20
  */
-object SystemHooker : BaseHooker() {
+object SystemHooker {
 
-    override fun onHook() {
+    fun onHook() {
         // 震动重映射
-        loadHooker(VibratorMapHooker)
+        VibratorMapHooker.onHook()
         // 手势事件中继（system_server 端），配合 SystemUI 侧 ChenInputEventDispatcher
         // 实现手势条全场景（应用内）跟手
         SystemGestureRelayHooker.onHook()
