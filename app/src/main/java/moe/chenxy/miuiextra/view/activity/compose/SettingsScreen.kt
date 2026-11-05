@@ -3,7 +3,15 @@ package moe.chenxy.miuiextra.view.activity.compose
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Color as AndroidColor
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,6 +30,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -54,8 +64,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
@@ -368,7 +383,7 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
     var glassSheen by rememberSaveable { mutableStateOf(main.getInt("chen_glass_sheen", 55)) }
     var glassTopLight by rememberSaveable { mutableStateOf(main.getInt("chen_glass_top_light", 90)) }
     var glassBottomDark by rememberSaveable { mutableStateOf(main.getInt("chen_glass_bottom_dark", 30)) }
-    var glassTint by rememberSaveable { mutableStateOf(main.getInt("chen_glass_tint", 0)) }
+    var glassTintColor by rememberSaveable { mutableStateOf(readGlassTintColor(main)) }
 
     Scaffold(
         topBar = {
@@ -395,6 +410,22 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            FeatureCard(
+                icon = Icons.Filled.Palette,
+                title = "实时预览",
+                subtitle = "拖动参数即时查看柔光与液态反光",
+            ) {
+                GlassPreview(
+                    fillAlpha = glassFillAlpha,
+                    blurSmall = glassBlurSmall,
+                    blurBig = glassBlurBig,
+                    edge = glassEdge,
+                    sheen = glassSheen,
+                    topLight = glassTopLight,
+                    bottomDark = glassBottomDark,
+                    tintColor = glassTintColor,
+                )
+            }
             FeatureCard(
                 icon = Icons.Filled.Palette,
                 title = "玻璃参数",
@@ -432,9 +463,9 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
                     glassBottomDark = it
                     save("chen_glass_bottom_dark", it)
                 }
-                TintChips(glassTint) {
-                    glassTint = it
-                    save("chen_glass_tint", it)
+                GlassColorPicker(glassTintColor) {
+                    glassTintColor = it
+                    save("chen_glass_tint_color", it)
                 }
                 OutlinedButton(
                     onClick = {
@@ -452,7 +483,8 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
                         save("chen_glass_top_light", 90)
                         glassBottomDark = 30
                         save("chen_glass_bottom_dark", 30)
-                        glassTint = 0
+                        glassTintColor = AndroidColor.WHITE
+                        save("chen_glass_tint_color", AndroidColor.WHITE)
                         save("chen_glass_tint", 0)
                     },
                     modifier = Modifier.fillMaxWidth(),
@@ -534,46 +566,235 @@ private fun ParamSlider(
     }
 }
 
-/** 玻璃色调选择：一排圆形色块 */
+private val GLASS_TINT_PALETTE = intArrayOf(
+    0xFFFFFFFF.toInt(), 0xFFE8EAED.toInt(), 0xFFBFC6CC.toInt(), 0xFF808A93.toInt(), 0xFF3C4650.toInt(), 0xFF101418.toInt(),
+    0xFFFFE0E0.toInt(), 0xFFFFB3B3.toInt(), 0xFFFF7A7A.toInt(), 0xFFE53935.toInt(), 0xFFB71C1C.toInt(), 0xFFFFD6A5.toInt(),
+    0xFFFFB74D.toInt(), 0xFFFF9800.toInt(), 0xFFFFE082.toInt(), 0xFFFFF59D.toInt(), 0xFFDCE775.toInt(), 0xFFAED581.toInt(),
+    0xFF81C784.toInt(), 0xFF4CAF50.toInt(), 0xFF26A69A.toInt(), 0xFF4DD0E1.toInt(), 0xFF81D4FA.toInt(), 0xFF64B5F6.toInt(),
+    0xFF3F51B5.toInt(), 0xFF7E57C2.toInt(), 0xFFB39DDB.toInt(), 0xFFCE93D8.toInt(), 0xFFF48FB1.toInt(), 0xFFFF80AB.toInt(),
+)
+
+private val LEGACY_GLASS_TINTS = intArrayOf(
+    0xFF000000.toInt() or 0xFFFFFF,
+    0xFF000000.toInt() or 0xBFD8FF,
+    0xFF000000.toInt() or 0xBFF6F0,
+    0xFF000000.toInt() or 0xFFE6BF,
+    0xFF000000.toInt() or 0xE3C9FF,
+)
+
+private fun readGlassTintColor(prefs: SharedPreferences): Int {
+    val stored = prefs.getInt("chen_glass_tint_color", Int.MIN_VALUE)
+    if (stored != Int.MIN_VALUE) return stored
+    val legacy = prefs.getInt("chen_glass_tint", 0)
+    return LEGACY_GLASS_TINTS.getOrElse(legacy) { LEGACY_GLASS_TINTS[0] }
+}
+
+private fun colorToHsv(color: Int): FloatArray {
+    val hsv = FloatArray(3)
+    AndroidColor.colorToHSV(color, hsv)
+    return hsv
+}
+
+/** 玻璃色板 + HSV 自定义取色 */
 @Composable
-private fun TintChips(selected: Int, onSelect: (Int) -> Unit) {
-    val colors = intArrayOf(
-        0xFFFFFFFF.toInt(),
-        0xFFBFD8FF.toInt(),
-        0xFFBFF6F0.toInt(),
-        0xFFFFE6BF.toInt(),
-        0xFFE3C9FF.toInt(),
-    )
-    val labels = listOf("白", "冷蓝", "冰青", "暖金", "浅紫")
-    Column {
-        Text("玻璃色调")
-        Row(
-            modifier = Modifier.padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            colors.forEachIndexed { index, argb ->
-                val isSelected = index == selected
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .background(Color(argb))
-                        .border(
-                            width = if (isSelected) 3.dp else 1.dp,
-                            color = if (isSelected) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.outline,
-                            shape = CircleShape,
-                        )
-                        .clickable { onSelect(index) },
-                )
+private fun GlassColorPicker(selectedColor: Int, onSelect: (Int) -> Unit) {
+    val initialHsv = remember { colorToHsv(selectedColor) }
+    var hue by rememberSaveable { mutableStateOf(initialHsv[0]) }
+    var saturation by rememberSaveable { mutableStateOf(initialHsv[1] * 100f) }
+    var brightness by rememberSaveable { mutableStateOf(initialHsv[2] * 100f) }
+
+    fun emit() {
+        onSelect(
+            AndroidColor.HSVToColor(
+                floatArrayOf(hue, saturation / 100f, brightness / 100f)
+            )
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("色板")
+        GLASS_TINT_PALETTE.toList().chunked(6).forEach { rowColors ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                rowColors.forEach { argb ->
+                    val isSelected = argb == selectedColor
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(Color(argb))
+                            .border(
+                                width = if (isSelected) 3.dp else 1.dp,
+                                color = if (isSelected) MaterialTheme.colorScheme.primary
+                                else MaterialTheme.colorScheme.outline,
+                                shape = CircleShape,
+                            )
+                            .clickable {
+                                val hsv = colorToHsv(argb)
+                                hue = hsv[0]
+                                saturation = hsv[1] * 100f
+                                brightness = hsv[2] * 100f
+                                onSelect(argb)
+                            },
+                    )
+                }
             }
         }
-        Text(
-            labels.getOrElse(selected) { labels[0] },
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp),
+
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(CircleShape)
+                    .background(Color(selectedColor))
+                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                String.format("#%08X", selectedColor),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        ParamSlider("色相", hue.toInt(), 0..360, "${hue.toInt()}°") {
+            hue = it.toFloat()
+            emit()
+        }
+        ParamSlider("饱和度", saturation.toInt(), 0..100, "${saturation.toInt()}%") {
+            saturation = it.toFloat()
+            emit()
+        }
+        ParamSlider("明度", brightness.toInt(), 0..100, "${brightness.toInt()}%") {
+            brightness = it.toFloat()
+            emit()
+        }
+    }
+}
+
+/** 大尺寸实时预览：模拟被药丸折射的背景、柔光、棱边与液态高光 */
+@Composable
+private fun GlassPreview(
+    fillAlpha: Int,
+    blurSmall: Int,
+    blurBig: Int,
+    edge: Int,
+    sheen: Int,
+    topLight: Int,
+    bottomDark: Int,
+    tintColor: Int,
+) {
+    val tint = Color(tintColor)
+    val transition = rememberInfiniteTransition(label = "glassPreview")
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 4200, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "glassPhase",
+    )
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(124.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(Color(0xFF101820), Color(0xFF2C5364), Color(0xFF7B4B94))
+                )
+            ),
+    ) {
+        // 模拟药丸下方被折射的模糊背景
+        Box(
+            modifier = Modifier
+                .align(Alignment.Center)
+                .width(250.dp)
+                .height(46.dp)
+                .blur((blurBig / 8f + blurSmall / 16f).coerceAtLeast(0.5f).dp)
+                .clip(RoundedCornerShape(23.dp))
+                .background(
+                    Brush.linearGradient(
+                        listOf(Color(0xFF2C5364), Color(0xFF7B4B94), Color(0xFFE19A5B))
+                    )
+                ),
         )
+        Canvas(Modifier.fillMaxSize()) {
+            val pillW = size.width * 0.72f
+            val pillH = 44.dp.toPx()
+            val left = (size.width - pillW) / 2f
+            val top = (size.height - pillH) / 2f
+            val pillSize = androidx.compose.ui.geometry.Size(pillW, pillH)
+            val corner = CornerRadius(pillH / 2f)
+
+            drawRoundRect(
+                color = tint.copy(
+                    alpha = (0.08f + fillAlpha / 100f * 0.38f).coerceIn(0f, 0.62f)
+                ),
+                topLeft = Offset(left, top),
+                size = pillSize,
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = topLight / 100f * 0.55f),
+                        Color.Transparent,
+                    ),
+                    startY = top,
+                    endY = top + pillH * 0.7f,
+                ),
+                topLeft = Offset(left, top),
+                size = pillSize,
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.Transparent,
+                        tint.copy(alpha = bottomDark / 100f * 0.38f),
+                    ),
+                    startY = top + pillH * 0.45f,
+                    endY = top + pillH,
+                ),
+                topLeft = Offset(left, top),
+                size = pillSize,
+                cornerRadius = corner,
+            )
+            val specularX = left + pillW * (0.25f + phase * 0.5f)
+            drawRoundRect(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = sheen / 100f * 0.6f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(specularX, top + pillH * 0.25f),
+                    radius = pillW * 0.38f,
+                ),
+                topLeft = Offset(left, top),
+                size = pillSize,
+                cornerRadius = corner,
+            )
+            drawRoundRect(
+                brush = Brush.verticalGradient(
+                    colors = listOf(
+                        Color.White.copy(
+                            alpha = (edge / 100f) * (topLight / 100f) * 0.9f
+                        ),
+                        Color.Transparent,
+                        tint.copy(
+                            alpha = (edge / 100f) * (bottomDark / 100f) * 0.75f
+                        ),
+                    ),
+                    startY = top,
+                    endY = top + pillH,
+                ),
+                topLeft = Offset(left, top),
+                size = pillSize,
+                cornerRadius = corner,
+                style = Stroke(width = 1.4.dp.toPx()),
+            )
+        }
     }
 }
 

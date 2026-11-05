@@ -13,6 +13,7 @@ import android.graphics.Insets
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Point
+import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
 import android.os.Build
@@ -78,7 +79,7 @@ object HomeHandleAnimatorHooker {
     )
     private val EMPTY_GLASS_PARAMS = FloatArray(GLASS_PARAMS.size)
 
-    // 玻璃色调预设（RGB，用于给柔和玻璃染色，索引 0-4 与设置页色块对应）
+    // 玻璃色调预设（RGB，用于兼容旧版索引配置；新配置直接保存 ARGB 色值）
     private val GLASS_TINT_PRESETS = intArrayOf(
         0xFFFFFF, // 纯白
         0xBFD8FF, // 冷蓝
@@ -86,6 +87,19 @@ object HomeHandleAnimatorHooker {
         0xFFE6BF, // 暖金
         0xE3C9FF, // 浅紫
     )
+
+    private fun presetTintColor(index: Int): Int =
+        (GLASS_TINT_PRESETS.getOrElse(index.coerceIn(0, GLASS_TINT_PRESETS.lastIndex)) {
+            GLASS_TINT_PRESETS[0]
+        }) or 0xFF000000.toInt()
+
+    private fun blendColor(base: Int, overlay: Int, weight: Float): Int {
+        val w = weight.coerceIn(0f, 1f)
+        val r = (Color.red(base) * (1 - w) + Color.red(overlay) * w).toInt()
+        val g = (Color.green(base) * (1 - w) + Color.green(overlay) * w).toInt()
+        val b = (Color.blue(base) * (1 - w) + Color.blue(overlay) * w).toInt()
+        return Color.argb(Color.alpha(base), r, g, b)
+    }
 
     @Volatile
     var mIsInHome = false
@@ -160,8 +174,8 @@ object HomeHandleAnimatorHooker {
         var glassSheenStrength = 55
         var glassTopLight = 90
         var glassBottomDark = 30
-        // 色调预设索引（0-4）
-        var glassTintIndex = 0
+        // 色调 ARGB（新配置）；旧配置为 0-4 预设索引
+        var glassTintColor = presetTintColor(0)
         var glassApplied = false
         var homeHandleReady = false
         var origPaintAlpha = -1
@@ -180,13 +194,16 @@ object HomeHandleAnimatorHooker {
             glassSheenStrength = mainPrefs.getInt("chen_glass_sheen", 55).coerceIn(0, 100)
             glassTopLight = mainPrefs.getInt("chen_glass_top_light", 90).coerceIn(0, 100)
             glassBottomDark = mainPrefs.getInt("chen_glass_bottom_dark", 30).coerceIn(0, 100)
-            glassTintIndex =
-                mainPrefs.getInt("chen_glass_tint", 0).coerceIn(0, GLASS_TINT_PRESETS.size - 1)
+            val storedColor = mainPrefs.getInt("chen_glass_tint_color", Int.MIN_VALUE)
+            glassTintColor = if (storedColor != Int.MIN_VALUE) {
+                storedColor
+            } else {
+                presetTintColor(mainPrefs.getInt("chen_glass_tint", 0))
+            }
         }
 
         /** 当前色调 RGB（不含 alpha） */
-        fun tintRgb(): Int =
-            GLASS_TINT_PRESETS[glassTintIndex.coerceIn(0, GLASS_TINT_PRESETS.size - 1)] and 0x00FFFFFF
+        fun tintRgb(): Int = glassTintColor and 0x00FFFFFF
 
         var topActivityObserver: Any? = null
 
@@ -227,8 +244,8 @@ object HomeHandleAnimatorHooker {
                     if (paint != null) {
                         if (origPaintAlpha < 0) origPaintAlpha = paint.alpha
                         if (origPaintColor < 0) origPaintColor = paint.color
-                        // 保留系统按当前底色算出的自适应颜色，只压低不透明度，
-                        // 这样白底应用里药丸会呈现浅灰玻璃、深底应用里呈现白色玻璃，都清晰可见。
+                        // 在系统自适应底色上叠加用户色调，保留明暗适应的同时让颜色可感知
+                        paint.color = blendColor(origPaintColor, glassTintColor, 0.45f)
                         paint.alpha = glassFillAlpha * 255 / 100
                     }
                     glassDirty = true
@@ -238,7 +255,7 @@ object HomeHandleAnimatorHooker {
                         "Art_Chen",
                         "[HH] glass applied small=$small big=$big fillAlpha=$glassFillAlpha " +
                             "edge=$glassEdgeStrength sheen=$glassSheenStrength top=$glassTopLight " +
-                            "bottom=$glassBottomDark tint=$glassTintIndex " +
+                            "bottom=$glassBottomDark tint=#${Integer.toHexString(glassTintColor)} " +
                             "size=${mHomeHandle.width}x${mHomeHandle.height}"
                     )
                 } else if (glassApplied) {
@@ -293,9 +310,16 @@ object HomeHandleAnimatorHooker {
                         glassBottomDark = PrefsLiveSync.decodeInt(
                             map["chen_glass_bottom_dark"], glassBottomDark
                         ).coerceIn(0, 100)
-                        glassTintIndex = PrefsLiveSync.decodeInt(
-                            map["chen_glass_tint"], glassTintIndex
-                        ).coerceIn(0, GLASS_TINT_PRESETS.size - 1)
+                        val storedColor = PrefsLiveSync.decodeInt(
+                            map["chen_glass_tint_color"], Int.MIN_VALUE
+                        )
+                        glassTintColor = if (storedColor != Int.MIN_VALUE) {
+                            storedColor
+                        } else {
+                            presetTintColor(
+                                PrefsLiveSync.decodeInt(map["chen_glass_tint"], 0)
+                            )
+                        }
                         // 强制重建渐变并重新下发材质参数；
                         // 仅在开启状态下重置 glassApplied 以触发重设，关闭时保留以便走清理分支。
                         glassDirty = true
@@ -991,6 +1015,9 @@ object HomeHandleAnimatorHooker {
                 runCatching {
                     val paint = Reflect.getObjectField(chain.thisObject, "mPaint") as? Paint
                     if (paint != null) {
+                        if (origPaintColor >= 0) {
+                            paint.color = blendColor(origPaintColor, glassTintColor, 0.45f)
+                        }
                         paint.alpha = glassFillAlpha * 255 / 100
                     }
                 }
@@ -998,12 +1025,15 @@ object HomeHandleAnimatorHooker {
             result
         }
 
-        // 柔光玻璃叠加层：只画边缘倒角与顶部镜面高光，主体交给系统自适应颜色填充，
-        // 避免出现左右不对称的渐变。Paint / RectF 复用避免每帧分配。
-        val glassEdgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassHiPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassEdgeRect = RectF()
-        val glassInnerRect = RectF()
+        // 柔光玻璃叠加层：顶部柔光 + 移动镜面高光 + 上下棱边 + 底部折射。
+        // Paint / RectF 复用避免每帧分配。
+        val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val glassTopGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val glassBottomGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val glassSpecularPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val glassRefractionPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val glassRimRect = RectF()
+        val glassRefractionRect = RectF()
         var glassCacheKey = 0L
 
         val onDraw = Reflect.findMethod(navigationHandleClass, "onDraw", paramCount = 1)
@@ -1015,72 +1045,122 @@ object HomeHandleAnimatorHooker {
                 val rect = Reflect.getObjectField(chain.thisObject, "mLastPillRect") as? RectF
                     ?: return@runCatching
                 val radius = Reflect.getFloatField(chain.thisObject, "mLastPillRadius")
-                    val w = rect.width()
-                    val h = rect.height()
-                    if (w <= 0f || h <= 0f) return@runCatching
+                val w = rect.width()
+                val h = rect.height()
+                if (w <= 0f || h <= 0f) return@runCatching
 
-                    val stroke = (mHomeHandle.resources.displayMetrics.density * 0.9f).coerceAtLeast(1f)
-                    val inset = stroke / 2f
-                    // 药丸位置或尺寸变化时重建三段渐变
-                    var key = 17L
-                    key = key * 31 + (rect.left * 4).toLong()
-                    key = key * 31 + (rect.top * 4).toLong()
-                    key = key * 31 + (w * 4).toLong()
-                    key = key * 31 + (h * 4).toLong()
-                    if (glassCacheKey != key || glassDirty) {
-                        glassCacheKey = key
-                        glassDirty = false
-                        val tint = tintRgb()
-                        val edgeA = (glassEdgeStrength * 255 / 100).coerceIn(0, 255)
-                        val topRimA = (edgeA * (glassTopLight / 100f)).toInt().coerceIn(0, 255)
-                        val bottomRimA = (edgeA * (glassBottomDark / 100f)).toInt().coerceIn(0, 255)
-                        val specularA = (glassSheenStrength * 255 / 100).coerceIn(0, 255)
-                        // 棱边：竖向渐变（上沿亮、下沿暗），左右完全对称，杜绝横向渐变
-                        glassEdgePaint.shader = LinearGradient(
-                            rect.left, rect.top, rect.left, rect.bottom,
-                            intArrayOf(
-                                (topRimA shl 24) or 0xFFFFFF,
-                                0x00FFFFFF,
-                                (bottomRimA shl 24),
-                            ),
-                            floatArrayOf(0f, 0.55f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
-                        // 顶部镜面高光带：竖向、左右对称，用色调染色
-                        glassHiPaint.shader = LinearGradient(
-                            rect.left, rect.top, rect.left, rect.top + h * 0.55f,
-                            intArrayOf(
-                                (specularA shl 24) or tint,
-                                0x00FFFFFF,
-                            ),
-                            floatArrayOf(0f, 1f),
-                            Shader.TileMode.CLAMP
-                        )
-                    }
+                val density = mHomeHandle.resources.displayMetrics.density
+                val stroke = (density * 1.1f).coerceAtLeast(1f)
+                val inset = stroke / 2f
 
-                    // 棱角描边（外圈内收半个描边宽，避免超出药丸边界）
-                    glassEdgeRect.set(
-                        rect.left + inset, rect.top + inset,
-                        rect.right - inset, rect.bottom - inset
+                // 跟手位移驱动高光横向移动，形成液态流动感
+                val movement = (mHomeHandle.translationX /
+                    followMaxVal.coerceAtLeast(1f)).coerceIn(-1f, 1f)
+                val specularX = rect.left + w * (0.5f + movement * 0.32f)
+
+                var key = 17L
+                key = key * 31 + (rect.left * 4).toLong()
+                key = key * 31 + (rect.top * 4).toLong()
+                key = key * 31 + (w * 4).toLong()
+                key = key * 31 + (h * 4).toLong()
+                key = key * 31 + glassTintColor.toLong()
+                key = key * 31 + (movement * 48).toInt()
+                if (glassCacheKey != key || glassDirty) {
+                    glassCacheKey = key
+                    glassDirty = false
+                    val tint = tintRgb()
+                    val edgeA = (glassEdgeStrength * 255 / 100).coerceIn(0, 255)
+                    val topRimA = (edgeA * (glassTopLight / 100f)).toInt().coerceIn(0, 255)
+                    val bottomRimA = (edgeA * (glassBottomDark / 100f)).toInt().coerceIn(0, 255)
+                    val specularA = (glassSheenStrength * 255 / 100).coerceIn(0, 255)
+
+                    // 顶部柔光：上沿白色高光向下快速衰减
+                    glassTopGlowPaint.shader = LinearGradient(
+                        rect.left, rect.top, rect.left, rect.top + h * 0.62f,
+                        intArrayOf(
+                            ((topRimA / 2) shl 24) or 0xFFFFFF,
+                            ((topRimA / 6) shl 24) or 0xFFFFFF,
+                            0x00FFFFFF,
+                        ),
+                        floatArrayOf(0f, 0.35f, 1f),
+                        Shader.TileMode.CLAMP
                     )
-                    glassEdgePaint.style = Paint.Style.STROKE
-                    glassEdgePaint.strokeWidth = stroke
-                    canvas.drawRoundRect(glassEdgeRect, radius, radius, glassEdgePaint)
-
-                    // 顶部折射高光带（药丸太薄时跳过，避免糊成一条实线）
-                    if (h > stroke * 3f) {
-                        val ip = stroke * 1.4f
-                        glassInnerRect.set(
-                            glassEdgeRect.left + ip, glassEdgeRect.top + ip,
-                            glassEdgeRect.right - ip, glassEdgeRect.bottom - ip
-                        )
-                        glassHiPaint.style = Paint.Style.STROKE
-                        glassHiPaint.strokeWidth = stroke
-                        canvas.drawRoundRect(glassInnerRect, radius, radius, glassHiPaint)
-                    }
+                    // 底部折射/压暗：下沿带色调的暗部，增强玻璃厚度感
+                    glassBottomGlowPaint.shader = LinearGradient(
+                        rect.left, rect.top + h * 0.45f, rect.left, rect.bottom,
+                        intArrayOf(
+                            0x00000000,
+                            ((bottomRimA / 8) shl 24) or tint,
+                            ((bottomRimA / 2) shl 24) or tint,
+                        ),
+                        floatArrayOf(0f, 0.65f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    // 移动镜面高光：液态反光核心
+                    val specRadius = (w * 0.42f).coerceAtLeast(h * 1.2f)
+                    glassSpecularPaint.shader = RadialGradient(
+                        specularX, rect.top + h * 0.28f, specRadius,
+                        intArrayOf(
+                            ((specularA / 2) shl 24) or 0xFFFFFF,
+                            ((specularA / 7) shl 24) or tint,
+                            0x00FFFFFF,
+                        ),
+                        floatArrayOf(0f, 0.45f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    // 棱边：上沿白、下沿深色，左右对称
+                    glassRimPaint.shader = LinearGradient(
+                        rect.left, rect.top, rect.left, rect.bottom,
+                        intArrayOf(
+                            (topRimA shl 24) or 0xFFFFFF,
+                            0x00FFFFFF,
+                            (bottomRimA shl 24) or tint,
+                        ),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
                 }
-                result
+
+                // 1) 顶部柔光填充
+                glassTopGlowPaint.style = Paint.Style.FILL
+                canvas.drawRoundRect(rect, radius, radius, glassTopGlowPaint)
+                // 2) 底部折射/压暗填充
+                glassBottomGlowPaint.style = Paint.Style.FILL
+                canvas.drawRoundRect(rect, radius, radius, glassBottomGlowPaint)
+                // 3) 移动镜面高光
+                glassSpecularPaint.style = Paint.Style.FILL
+                canvas.drawRoundRect(rect, radius, radius, glassSpecularPaint)
+                // 4) 外圈棱边
+                glassRimRect.set(
+                    rect.left + inset, rect.top + inset,
+                    rect.right - inset, rect.bottom - inset
+                )
+                glassRimPaint.style = Paint.Style.STROKE
+                glassRimPaint.strokeWidth = stroke
+                canvas.drawRoundRect(glassRimRect, radius, radius, glassRimPaint)
+                // 5) 底部折射亮线：模拟玻璃下沿的聚光
+                if (h > stroke * 4f) {
+                    glassRefractionRect.set(
+                        rect.left + w * 0.12f,
+                        rect.bottom - h * 0.16f,
+                        rect.right - w * 0.12f,
+                        rect.bottom - h * 0.10f
+                    )
+                    glassRefractionPaint.shader = LinearGradient(
+                        glassRefractionRect.left, glassRefractionRect.top,
+                        glassRefractionRect.right, glassRefractionRect.bottom,
+                        intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0x00FFFFFF),
+                        floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                    glassRefractionPaint.style = Paint.Style.FILL
+                    glassRefractionPaint.alpha =
+                        (glassBottomDark * 255 / 100).coerceIn(0, 255) / 3
+                    canvas.drawRoundRect(glassRefractionRect, radius, radius, glassRefractionPaint)
+                }
             }
+            result
+        }
 
         // MODIFIED: 沉浸态（全屏，如播放软件横屏全屏）自动隐藏小白条。
         //  原实现被旧开关 home_handle_wa_no_space_not_hide 门控，而新版设置界面未暴露该开关，
