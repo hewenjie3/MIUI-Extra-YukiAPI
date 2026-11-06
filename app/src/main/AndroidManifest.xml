@@ -6,6 +6,14 @@
     <!-- 声明并持有签名级权限：发送配置同步广播给注入进程的接收器 -->
     <uses-permission android:name="moe.chenxy.miuiextra.permission.PREFS_SYNC" />
 
+    <!-- Android 11+ 包可见性：应用选择列表需要读取所有带启动入口的应用 -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- 配置实时同步广播的发送权限：仅本模块（同签名）可发送，防第三方伪造 -->
     <permission
         android:name="moe.chenxy.miuiextra.permission.PREFS_SYNC"
@@ -35,6 +43,10 @@
             android:parentActivityName=".view.activity.SettingsActivity" />
         <activity
             android:name=".view.activity.HomeHandleGlassActivity"
+            android:exported="false"
+            android:parentActivityName=".view.activity.SettingsActivity" />
+        <activity
+            android:name=".view.activity.LiftAppPickerActivity"
             android:exported="false"
             android:parentActivityName=".view.activity.SettingsActivity" />
         <activity

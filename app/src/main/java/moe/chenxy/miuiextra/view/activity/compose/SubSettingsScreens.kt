@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.chenxy.miuiextra.utils.ChenUtils
+import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import kotlin.math.roundToInt
 
 private const val PREFS_MAIN = "chen_main_settings"
@@ -263,10 +264,15 @@ private fun IntField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
+    allowNegative: Boolean = false,
 ) {
     OutlinedTextField(
         value = value,
-        onValueChange = { s -> if (s.isEmpty() || s.all { it.isDigit() }) onValueChange(s) },
+        // MODIFIED: 允许偏移类字段输入负号（原实现对 '-' 直接丢弃，导致无法自定义向上/向左）
+        onValueChange = { s ->
+            val valid = if (allowNegative) s.matches(Regex("-?\\d*")) else s.matches(Regex("\\d*"))
+            if (valid) onValueChange(s)
+        },
         label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         singleLine = true,
@@ -475,7 +481,15 @@ fun VibratorEffectRemapScreen(onBack: () -> Unit) {
     }
 }
 
-private data class StateField(val key: String, val label: String, val max: Int, val min: Int, val def: Int, val unit: String)
+private data class StateField(
+    val key: String,
+    val label: String,
+    val max: Int,
+    val min: Int,
+    val def: Int,
+    val unit: String,
+    val signed: Boolean = false,
+)
 
 /**
  * 手势条自定义页：跟手开关/行程 + 应用内 / 按下 / 桌面 三态参数。
@@ -486,12 +500,13 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
     val prefs = context.prefs(PREFS_MAIN)
 
     fun fields(prefix: String) = listOf(
-        StateField("home_handle_setting_transdegree_$prefix", "透明/模糊程度 (0-100)", 100, 0, 30, "%"),
+        StateField("home_handle_setting_transdegree_$prefix", "透明程度 (0-100，越大越透明)", 100, 0, 30, "%"),
         StateField("home_handle_setting_scalex_$prefix", "缩放 X", 200, 0, 100, "%"),
         StateField("home_handle_setting_scaley_$prefix", "缩放 Y", 200, 0, 100, "%"),
-        StateField("home_handle_setting_offsetx_$prefix", "水平偏移", 1000, -1000, 0, "px"),
-        StateField("home_handle_setting_offsety_$prefix", "垂直偏移", 50, -15, 0, "px"),
-        StateField("home_handle_setting_duration_alpha_$prefix", "透明/模糊时长", 3000, 0, 600, "ms"),
+        StateField("home_handle_setting_offsetx_$prefix", "水平偏移（负值向左）", 1000, -1000, 0, "px", signed = true),
+        // MODIFIED: 垂直偏移允许负数（向上），最小值为 -200；负数行程会在导航栏窗口高度中预留
+        StateField("home_handle_setting_offsety_$prefix", "垂直偏移（负值向上）", 50, -200, 0, "px", signed = true),
+        StateField("home_handle_setting_duration_alpha_$prefix", "透明程度时长", 3000, 0, 600, "ms"),
         StateField("home_handle_setting_duration_scale_$prefix", "缩放时长", 3000, 0, 600, "ms"),
         StateField("home_handle_setting_duration_xy_$prefix", "位移时长", 3000, 0, 600, "ms"),
     )
@@ -500,11 +515,18 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
     var follow by prefsSyncedBoolean(prefs, "home_handle_follow_enabled", true)
     var followMax by rememberSaveable { mutableStateOf(prefs.getInt("home_handle_follow_max", 160)) }
 
+    // MODIFIED: 写入后广播，SystemUI 注入进程才能实时预览动画参数；
+    //  原来只写 SharedPreferences 不广播，调整参数后必须等下一次手势才生效。
+    fun put(key: String, value: Any) {
+        prefs.put(key, value)
+        PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+    }
+
     SubScaffold("手势条自定义", onBack) {
         SectionCard("跟手") {
             SwitchRow("跟随手指移动", follow) {
                 follow = it
-                prefs.put("home_handle_follow_enabled", it)
+                put("home_handle_follow_enabled", it)
             }
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("跟手行程", Modifier.weight(1f))
@@ -513,14 +535,14 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
             Slider(
                 value = followMax.toFloat(),
                 onValueChange = { followMax = it.roundToInt() },
-                onValueChangeFinished = { prefs.put("home_handle_follow_max", followMax) },
+                onValueChangeFinished = { put("home_handle_follow_max", followMax) },
                 valueRange = 0f..400f,
             )
         }
 
-        StateCard("应用内状态（进入 App 后）", "normal", prefs, ::fields)
-        StateCard("按下状态（手指按住）", "pressed", prefs, ::fields)
-        StateCard("桌面状态（回到桌面）", "home", prefs, ::fields)
+        StateCard("应用内状态（进入 App 后）", "normal", prefs, ::fields) { k, v -> put(k, v) }
+        StateCard("按下状态（手指按住）", "pressed", prefs, ::fields) { k, v -> put(k, v) }
+        StateCard("桌面状态（回到桌面）", "home", prefs, ::fields) { k, v -> put(k, v) }
     }
 }
 
@@ -530,6 +552,7 @@ private fun StateCard(
     prefix: String,
     prefs: SharedPreferences,
     fieldsProvider: (String) -> List<StateField>,
+    onPersist: (String, Int) -> Unit,
 ) {
     val fields = remember { fieldsProvider(prefix) }
     val values = remember {
@@ -538,16 +561,29 @@ private fun StateCard(
     SectionCard(title) {
         fields.forEachIndexed { index, f ->
             val state = values[index]
-            IntField(
-                label = "${f.label}  [${f.unit}]",
-                value = state.value,
-                onValueChange = { s ->
-                    state.value = s
-                    val v = s.toIntOrNull() ?: return@IntField
-                    prefs.put(f.key, v.coerceIn(f.min, f.max))
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IntField(
+                    label = "${f.label}  [${f.unit}]",
+                    value = state.value,
+                    onValueChange = { s ->
+                        state.value = s
+                        val v = s.toIntOrNull() ?: return@IntField
+                        onPersist(f.key, v.coerceIn(f.min, f.max))
+                    },
+                    allowNegative = f.signed,
+                    modifier = Modifier.weight(1f),
+                )
+                if (f.signed) {
+                    // 手机数字键盘普遍没有负号，提供 ± 快捷切换保证负值可输入
+                    TextButton(onClick = {
+                        val current = state.value.toIntOrNull() ?: 0
+                        val toggled = if (current == 0) -1 else -current
+                        val clamped = toggled.coerceIn(f.min, f.max)
+                        state.value = clamped.toString()
+                        onPersist(f.key, clamped)
+                    }) { Text("±") }
+                }
+            }
         }
     }
 }

@@ -49,9 +49,14 @@ import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setMiViewMa
 import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setPassWindowBlurEnabledCompat
 import moe.chenxy.miuiextra.utils.ChenUtils
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 
 object HomeHandleAnimatorHooker {
+    /** 沉浸模式下仍保留系统底部占位的应用白名单（逗号分隔，默认微信/抖音） */
+    private const val LIFT_APPS_KEY = "chen_home_handle_lift_apps"
+    private const val DEFAULT_LIFT_APPS = "com.tencent.mm,com.ss.android.ugc.aweme"
+
     /** libxposed 远程配置只读视图，框架实时同步 App 侧写入 */
     private class Prefs(private val group: String) {
         private val sp get() = XposedRuntime.remotePreferences(group)
@@ -59,6 +64,8 @@ object HomeHandleAnimatorHooker {
         fun getBoolean(key: String, def: Boolean): Boolean = sp?.getBoolean(key, def) ?: def
 
         fun getInt(key: String, def: Int): Int = sp?.getInt(key, def) ?: def
+
+        fun getString(key: String, def: String): String = sp?.getString(key, def) ?: def
     }
 
     private val mainPrefs = Prefs("chen_main_settings")
@@ -143,10 +150,7 @@ object HomeHandleAnimatorHooker {
         var barHeight = 0
         var origBarHeight = 0
         var yOffset = 0f
-        var mLightColor = -1
-        var mDarkColor = -1
         var orientation = 0
-        var mNavigationHandle : Any? = null
         var isHidden = false
         var lastIsHidden = false
         // 系统（MIUI HomeHandleVisibilityController）当前是否要求隐藏小白条。
@@ -178,11 +182,22 @@ object HomeHandleAnimatorHooker {
         var glassTintColor = presetTintColor(0)
         var glassApplied = false
         var homeHandleReady = false
-        var origPaintAlpha = -1
-        var origPaintColor = -1
+        // MODIFIED: 记录系统最后一次写入 mPaint 的底色与透明度（未叠加模块色调）。
+        //  原实现只在首次应用玻璃时缓存 origPaintColor，进入 App / 回到桌面后系统自适应色变化，
+        //  仍按旧色混合，导致玻璃小白条压暗且在桌面上不恢复。
+        var systemPaintColor = -1
+        var systemPaintAlpha = -1
         // 参数变化标记：置 true 后 onDraw 下一帧重建渐变
         var glassDirty = false
         var glassLiveSyncRegistered = false
+        // 设置页动画参数实时预览回调（在状态机函数定义完成后赋值）
+        var animPreview: (() -> Unit)? = null
+        val animPreviewPost = Runnable { animPreview?.invoke() }
+        // 最近一次 setWindowState 回调的 NavigationBar 实例，用于纠偏时重新读取沉浸标志
+        var navigationBarInstance: Any? = null
+        // 输入监听/解锁广播只注册一次：导航栏可能构造多个 NavigationBarInflaterView，
+        // 重复注册会让每个触摸事件被处理 3 次，引发透明度/缩放动画互相打断（偶发状态异常）。
+        var inputListenerRegistered = false
 
         /** 从 libxposed 远程配置读取全部玻璃参数 */
         fun readGlassPrefs() {
@@ -225,6 +240,38 @@ object HomeHandleAnimatorHooker {
         }
 
         /**
+         * 解析占位白名单配置（逗号分隔的包名）。
+         */
+        fun parseLiftApps(raw: String?): Set<String> =
+            raw?.split(',')
+                ?.map { it.trim() }
+                ?.filter { it.isNotEmpty() }
+                ?.toSet()
+                ?: emptySet()
+
+        /** 沉浸模式下保留系统底部占位的应用白名单（默认微信/抖音） */
+        var liftApps: Set<String> =
+            parseLiftApps(mainPrefs.getString(LIFT_APPS_KEY, DEFAULT_LIFT_APPS))
+
+        /** 当前顶部应用包名（由顶部 Activity 监听维护），用于匹配占位白名单 */
+        var currentTopPackage: String? = null
+
+        /**
+         * 读取当前顶部应用包名。
+         * 优先同步读取 MIUI 顶部 Activity 观察器的内存字段（纯反射读字段，无 Binder 开销），
+         * 保证应用第一帧布局时就能拿到正确包名，避免先按沉浸布局、下一帧再跳占位的二次变化。
+         */
+        fun resolveTopPackage(): String? {
+            topActivityObserver?.let { observer ->
+                val latest = queryTopActivity(observer)?.packageName
+                if (latest != null && latest != currentTopPackage) {
+                    currentTopPackage = latest
+                }
+            }
+            return currentTopPackage
+        }
+
+        /**
          * 应用/清除小白条的柔光玻璃材质。
          * 调用序列与系统 ModalMiPlayGlassEffect 保持一致。
          */
@@ -240,12 +287,13 @@ object HomeHandleAnimatorHooker {
                     mHomeHandle.setMiViewMaterialTypeCompat(1)
                     mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
                     // 自适应半透明玻璃：沿用系统根据当前底色算出的颜色，只压低不透明度。
+                    // MODIFIED: 每次应用都重新记录系统当前自适应底色，避免沿用启动时的旧色。
                     val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint
                     if (paint != null) {
-                        if (origPaintAlpha < 0) origPaintAlpha = paint.alpha
-                        if (origPaintColor < 0) origPaintColor = paint.color
+                        systemPaintColor = paint.color
+                        systemPaintAlpha = paint.alpha
                         // 在系统自适应底色上叠加用户色调，保留明暗适应的同时让颜色可感知
-                        paint.color = blendColor(origPaintColor, glassTintColor, 0.45f)
+                        paint.color = blendColor(systemPaintColor, glassTintColor, 0.45f)
                         paint.alpha = glassFillAlpha * 255 / 100
                     }
                     glassDirty = true
@@ -265,13 +313,129 @@ object HomeHandleAnimatorHooker {
                     mHomeHandle.setMiViewMaterialTypeCompat(0)
                     val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint
                     if (paint != null) {
-                        if (origPaintColor >= 0) paint.color = origPaintColor
-                        if (origPaintAlpha >= 0) paint.alpha = origPaintAlpha
+                        if (systemPaintColor >= 0) paint.color = systemPaintColor
+                        if (systemPaintAlpha >= 0) paint.alpha = systemPaintAlpha
                     }
                     glassApplied = false
                     Log.w("Art_Chen", "[HH] glass material cleared")
                 }
             }.onFailure { Log.w("Art_Chen", "[HH] applyGlassStyle failed: $it") }
+        }
+
+        /**
+         * 记录系统刚写入的自适应底色。
+         * 只能在系统 setDarkIntensity 执行完之后调用，否则会把模块叠加过色调的颜色
+         * 误当成系统底色，反复混合导致颜色漂移。
+         */
+        fun captureSystemPaintBase() {
+            if (!homeHandleReady) return
+            runCatching {
+                val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint ?: return
+                systemPaintColor = paint.color
+                systemPaintAlpha = paint.alpha
+            }.onFailure { Log.w("Art_Chen", "[HH] captureSystemPaintBase failed: $it") }
+        }
+
+        /** 在已记录的系统底色上叠加模块色调/透明度。 */
+        fun applyGlassPaintTint() {
+            if (!homeHandleReady || !glassApplied || systemPaintColor < 0) return
+            runCatching {
+                val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint ?: return
+                paint.color = blendColor(systemPaintColor, glassTintColor, 0.45f)
+                paint.alpha = glassFillAlpha * 255 / 100
+                glassDirty = true
+            }.onFailure { Log.w("Art_Chen", "[HH] applyGlassPaintTint failed: $it") }
+        }
+
+        /**
+         * 强制刷新背景模糊采样。
+         *
+         * 仅重复下发相同材质参数时，系统会判定“状态未变化”而跳过重建模糊层，
+         * 表现为 App / 桌面切换后玻璃条仍采样上一屏内容（压暗、模糊），
+         * 直到下滑控制中心让小白条隐藏再显示才恢复。
+         * 这里先关闭模糊、下一帧再开启，强制系统重建模糊层并重新采样。
+         */
+        fun refreshGlassBackdrop() {
+            if (!homeHandleReady || !glassApplied) return
+            runCatching {
+                mHomeHandle.setMiViewBlurModeCompat(0)
+                mHomeHandle.setMiGlassBlurRadiusCompat(glassBlurSmall, glassBlurBig)
+                mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
+                mHomeHandle.setMiViewMaterialTypeCompat(1)
+                runCatching { mHomeHandle.invalidate() }
+                mHandler?.postDelayed({
+                    if (!glassApplied) return@postDelayed
+                    runCatching {
+                        mHomeHandle.setMiViewBlurModeCompat(1)
+                        mHomeHandle.setMiGlassBlurRadiusCompat(glassBlurSmall, glassBlurBig)
+                        mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
+                        mHomeHandle.setMiViewMaterialTypeCompat(1)
+                        applyGlassPaintTint()
+                        glassDirty = true
+                        runCatching { mHomeHandle.invalidate() }
+                    }.onFailure { Log.w("Art_Chen", "[HH] refreshGlassBackdrop(enable) failed: $it") }
+                }, 32)
+            }.onFailure { Log.w("Art_Chen", "[HH] refreshGlassBackdrop failed: $it") }
+        }
+
+        /** 在窗口切换动画/壁纸重绘完成后延时刷新玻璃背景。 */
+        fun scheduleGlassRefresh() {
+            if (!useGlass) return
+            mHandler?.postDelayed({ refreshGlassBackdrop() }, 80)
+            mHandler?.postDelayed({ refreshGlassBackdrop() }, 420)
+        }
+
+        /** 请求导航栏重新布局，重新计算窗口高度与底部 inset。 */
+        fun requestNavBarReposition() {
+            navigationBarInstance?.let { bar ->
+                runCatching { Reflect.callMethod(bar, "repositionNavigationBar", orientation) }
+                    .onFailure { Log.w("Art_Chen", "[HH] repositionNavigationBar failed: $it") }
+            }
+        }
+
+        /**
+         * 垂直偏移/跟手行程变化后，主动触发一次导航栏重新布局，
+         * 让 getBarLayoutParamsForRotation 重新计算窗口高度：
+         * 负向偏移增大时及时扩高避免裁剪，恢复/减小时及时缩回。
+         */
+        fun ensureNavBarVerticalSpace() {
+            if (origBarHeight <= 0) return
+            var needed = 0
+            EventType.values().forEach { t ->
+                val offset = mainPrefs.getInt("home_handle_setting_offsety_${t.name.lowercase()}", 0)
+                if (-offset > needed) needed = -offset
+            }
+            val isTurboNow = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
+            val followEnabledNow = mainPrefs.getBoolean("home_handle_follow_enabled", true)
+            val followMaxNow = mainPrefs.getInt("home_handle_follow_max", 160)
+            val baseExtra = when {
+                isTurboNow && followEnabledNow -> maxOf(origBarHeight, followMaxNow)
+                isTurboNow -> origBarHeight
+                followEnabledNow -> followMaxNow
+                else -> 0
+            }
+            val desiredExtra = maxOf(baseExtra, needed)
+            if (desiredExtra == barHeight - origBarHeight) return
+            requestNavBarReposition()
+        }
+
+        val repositionPost = Runnable { ensureNavBarVerticalSpace() }
+
+        // 沉浸模式/占位白名单/应用切换/隐藏状态变化时，重排导航栏以立即更新应用底部 inset
+        val immersiveInsetPost = Runnable { requestNavBarReposition() }
+
+        /**
+         * 应用/桌面切换时立即下发 inset，避免异步 post 晚于应用首帧，
+         * 导致应用先按旧 inset 画一帧、下一帧再跳 60px（用户可见的闪烁）。
+         * 先走最轻的 updateViewLayout，下一帧再做完整重排收敛按钮与小白条状态。
+         */
+        fun applyInsetImmediately() {
+            navigationBarInstance?.let { bar ->
+                runCatching { Reflect.callMethod(bar, "updateViewLayout", orientation) }
+                    .onFailure { requestNavBarReposition() }
+            }
+            mHandler?.removeCallbacks(immersiveInsetPost)
+            mHandler?.post(immersiveInsetPost)
         }
 
         /**
@@ -323,10 +487,48 @@ object HomeHandleAnimatorHooker {
                         // 强制重建渐变并重新下发材质参数；
                         // 仅在开启状态下重置 glassApplied 以触发重设，关闭时保留以便走清理分支。
                         glassDirty = true
-                        if (useGlass) glassApplied = false
-                        applyGlassStyle()
+                        // MODIFIED: 只有玻璃相关参数变化时才重新下发材质，
+                        //  避免调整动画参数时反复重建玻璃导致短暂闪烁/消失。
+                        val glassChanged = map.keys.any {
+                            it == "chen_home_handle_glass" || it.startsWith("chen_glass_")
+                        }
+                        if (glassChanged) {
+                            if (useGlass) glassApplied = false
+                            applyGlassStyle()
+                        }
                         if (homeHandleReady) {
                             runCatching { mHomeHandle.invalidate() }
+                        }
+                        // MODIFIED: 占位白名单 / 沉浸开关变化后实时更新，无需重启 SystemUI
+                        map[LIFT_APPS_KEY]?.let { raw ->
+                            if (raw.startsWith("s:")) {
+                                liftApps = parseLiftApps(raw.substring(2))
+                            }
+                        }
+                        if (map.containsKey("chen_home_handle_no_space")) {
+                            mHandler?.removeCallbacks(immersiveInsetPost)
+                            mHandler?.post(immersiveInsetPost)
+                        }
+                        // MODIFIED: 动画参数实时预览。设置页修改缩放/偏移/时长后立即按当前状态重放，
+                        //  避免「参数改了没反应」以及偶发残留隐藏状态。
+                        if (map.keys.any {
+                                it.startsWith("home_handle_setting_") ||
+                                    it == "home_handle_follow_enabled" ||
+                                    it == "home_handle_follow_max"
+                            }
+                        ) {
+                            // 垂直偏移可能需要更大的向上窗口空间，先重排导航栏再预览
+                            if (map.keys.any {
+                                    it.startsWith("home_handle_setting_offsety_") ||
+                                        it == "home_handle_follow_enabled" ||
+                                        it == "home_handle_follow_max"
+                                }
+                            ) {
+                                mHandler?.removeCallbacks(repositionPost)
+                                mHandler?.postDelayed(repositionPost, 120)
+                            }
+                            mHandler?.removeCallbacks(animPreviewPost)
+                            mHandler?.postDelayed(animPreviewPost, 120)
                         }
                     }
                 }
@@ -358,6 +560,22 @@ object HomeHandleAnimatorHooker {
             applyGlassStyle()
         }
 
+        /**
+         * 药丸在 View 坐标系中的纵向中心。
+         * 系统 NavigationHandle 的绘制公式为 height - mBottom - mRadius，
+         * 读取失败时退回 View 高度中点。
+         */
+        fun pillCenterY(): Float {
+            val height = mHomeHandle.height.toFloat()
+            if (height <= 0f) return 0f
+            val bottom = runCatching { Reflect.getFloatField(mHomeHandle, "mBottom") }
+                .getOrDefault(0f)
+            val radius = runCatching { Reflect.getFloatField(mHomeHandle, "mRadius") }
+                .getOrDefault(0f)
+            val center = height - bottom - radius
+            return if (center.isFinite() && center > 0f) center else height / 2f
+        }
+
         fun animateZoomTo(scaleX: Float, scaleY: Float, duration: Long) {
             if (!this::zoomXAnimator.isInitialized) {
                 zoomXAnimator = ValueAnimator()
@@ -374,12 +592,11 @@ object HomeHandleAnimatorHooker {
             }
 
             mHomeHandle.pivotX = (mHomeHandle.width / 2).toFloat()
-            if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)) {
-                // MODIFIED: 原公式 barHeight - origBarHeight + origBarHeight/2 依赖翻倍后的
-                //  窗口高度；窗口高度计算改为按跟手行程动态扩展后，改用等价值
-                //  origBarHeight * 1.5（原 60*2-60+30=90 == 60*1.5）保持缩放中心不变
-                mHomeHandle.pivotY = origBarHeight * 1.5f
-            }
+            // MODIFIED: 缩放中心统一固定到药丸自身中心（Turbo / 非 Turbo 一致）。
+            //  原实现非 Turbo 不设置 pivotY、Turbo 用 origBarHeight*1.5，
+            //  两者都依赖会随跟手行程扩展的窗口高度，药丸不在缩放中心上，
+            //  修改缩放 Y 时会连带上下位移（“一改缩放就往下移”）。
+            mHomeHandle.pivotY = pillCenterY()
             if (zoomXAnimator.isRunning) zoomXAnimator.cancel()
             if (zoomYAnimator.isRunning) zoomYAnimator.cancel()
 
@@ -446,12 +663,6 @@ object HomeHandleAnimatorHooker {
             animateHomeHandleY(setting.xyAnimDuration, setting.offsetY)
         }
 
-        fun setDarkIntensity(f: Float) {
-            if (mNavigationHandle != null) {
-                Reflect.callMethod(mNavigationHandle, "setDarkIntensity", f)
-            }
-        }
-
         val opacityHomeHandleRunnable = Runnable {
             if (alphaAnimator.isRunning) {
                 alphaAnimator.cancel()
@@ -506,11 +717,10 @@ object HomeHandleAnimatorHooker {
                     -> pressedSettings.alphaAnimDuration
                 }
 
-            if (mDarkColor != -1 && mLightColor != -1 && mDarkColor != 0xee) {
-                // Reset Color Alpha by orig color
-                mDarkColor = Color.argb(0xee, mDarkColor.red, mDarkColor.green, mDarkColor.blue)
-                mLightColor = Color.argb(0xdd, mLightColor.red, mLightColor.green, mLightColor.blue)
-            }
+            // MODIFIED: 不再改写系统 NavigationHandle 的 mDarkColor/mLightColor。
+            //  系统 setDarkIntensity 会用这两个颜色做明暗自适应插值，模块强行改写会让
+            //  进入 App / 回到桌面后的自适应色错乱（压暗不恢复）。颜色统一在
+            //  setDarkIntensity hook 的 applyGlassPaintTint() 中处理。
             // 清理旧版本「小白条背景模糊」可能残留的 pass-window blur 状态
             if (mHomeHandle.isSupportMiBlur() && mHomeHandle.getPassWindowBlurEnabled()) {
                 mHomeHandle.setMiBackgroundBlurRadius(0)
@@ -550,6 +760,58 @@ object HomeHandleAnimatorHooker {
         }
         var motionTriggered = false
 
+        /**
+         * 读取系统 HomeHandleVisibilityController 的权威隐藏状态。
+         * hook 偶发丢失/延迟时，模块缓存的 systemHandleHidden 会卡住，导致小白条永久不可见。
+         * 读取失败返回 null（保持现有状态）。
+         */
+        fun readSystemHandleHidden(): Boolean? = runCatching {
+            val clazz = Reflect.loadClassOrNull(
+                "com.android.systemui.navigationbar.HomeHandleVisibilityController"
+            ) ?: return null
+            val instance = Reflect.getStaticObjectField(clazz, "instance") ?: return null
+            Reflect.getBooleanField(instance, "isHidden")
+        }.getOrNull()
+
+        /**
+         * 状态纠偏：App/桌面切换、系统隐藏动画竞态后，确保「应显示时一定显示」。
+         *
+         * 覆盖的偶发问题：
+         * 1. 系统 alpha 隐藏动画晚于模块显示动画执行，最终 alpha 停在 0（小白条消失）；
+         * 2. enterHome 因 motionTriggered 残留被跳过，回到桌面后仍停留在 NORMAL 参数；
+         * 3. 离开全屏后 setWindowState 未回调，isHidden 永久为 true。
+         */
+        val reconcileRunnable = Runnable {
+            if (!homeHandleReady) return@Runnable
+            runCatching {
+                readSystemHandleHidden()?.let {
+                    systemHandleHidden = it
+                    hideStateSynced = true
+                }
+                // 重新读取沉浸标志，避免离开全屏时 setWindowState 未回调导致永久隐藏
+                navigationBarInstance?.let { bar ->
+                    isHidden = runCatching {
+                        Reflect.getBooleanField(bar, "mShowOrientedHandleForImmersiveMode")
+                    }.getOrDefault(isHidden)
+                }
+                if (systemHandleHidden || isHidden || motionTriggered) return@Runnable
+                val type = if (mIsInHome) EventType.HOME else EventType.NORMAL
+                val target = 1 - getSetting(type).transDegree / 100f
+                if (target > 0.01f && mHomeHandle.alpha < 0.05f) {
+                    Log.w("Art_Chen", "[HH] reconcile: alpha=${mHomeHandle.alpha} -> $target ($type)")
+                    scheduleGlassRefresh()
+                }
+                // 幂等重放当前状态：修复状态参数未切换、alpha 被系统动画覆盖等问题
+                opacityHomeHandle(type)
+                animateHomeHandleXYToNormal(type)
+            }.onFailure { Log.w("Art_Chen", "[HH] reconcile failed: $it") }
+        }
+
+        /** 延时纠偏，覆盖切换动画结束后系统再次写入 alpha 的时间点。 */
+        fun scheduleReconcile(delayMs: Long = 400) {
+            mHandler?.postDelayed(reconcileRunnable, delayMs)
+        }
+
         // CANCEL(pilfer) 后等待 relay 通道 UP 的超时兜底，
         // 防止 relay 链路异常导致手势条永久卡在 PRESSED 态
         val pilferFallbackRunnable = Runnable {
@@ -570,10 +832,17 @@ object HomeHandleAnimatorHooker {
             animateHomeHandleXYToNormal(eventType)
             motionTriggered = false
         }
+
         fun leaveHome() {
             Log.w("Art_Chen", "[HH] leaveHome -> NORMAL")
             opacityHomeHandle(EventType.NORMAL)
             animateHomeHandleXYToNormal(EventType.NORMAL)
+            // App/桌面切换后强制刷新玻璃背景，避免残留上一屏模糊内容
+            scheduleGlassRefresh()
+            scheduleReconcile(400)
+            scheduleReconcile(1200)
+            // MODIFIED: 同步下发 inset，确保应用首帧就按目标占位布局，避免先沉浸再抬高的闪烁
+            applyInsetImmediately()
         }
         fun enterHome() {
             // Opacity after current motion released
@@ -582,7 +851,23 @@ object HomeHandleAnimatorHooker {
                 opacityHomeHandle(EventType.HOME)
                 animateHomeHandleXYToNormal(EventType.HOME)
             }
+            // 即使本次因跟手动作跳过状态切换，也在动画结束后纠偏并刷新玻璃背景
+            scheduleGlassRefresh()
+            scheduleReconcile(400)
+            scheduleReconcile(1200)
+            // MODIFIED: 同步下发 inset，回桌面时同样不留旧占位的一帧
+            applyInsetImmediately()
         }
+
+        // 设置页动画参数实时预览：按当前所处状态（应用内/桌面）立即重放一次
+        animPreview = {
+            if (homeHandleReady) {
+                val type = if (mIsInHome) EventType.HOME else EventType.NORMAL
+                opacityHomeHandle(type)
+                animateHomeHandleXYToNormal(type)
+            }
+        }
+
         var baseX = -1f
         var baseY = -1f
 
@@ -669,10 +954,13 @@ object HomeHandleAnimatorHooker {
                             // Turbo 跟手系数 1.0（1:1 完全跟手），普通模式 0.45
                             val factorY = if (isBoostMode) 1.0f else 0.45f
                             val factorX = 0.45f
+                            // MODIFIED: 行程上限需同时容纳跟手行程与自定义负向偏移，
+                            //  否则设置 -200 偏移时跟手阶段最多只能到 -160，松手后又跳到 -200。
+                            val travel = kotlin.math.max(followMaxVal, kotlin.math.abs(yOffset))
                             val offsetNeeded = -(baseY - motionEvent.y) * factorY + yOffset
-                            mHomeHandle.translationY = offsetNeeded.coerceIn(-followMaxVal, followMaxVal)
+                            mHomeHandle.translationY = offsetNeeded.coerceIn(-travel, travel)
                             mHomeHandle.translationX = (-(baseX - motionEvent.x) * factorX)
-                                .coerceIn(-followMaxVal, followMaxVal)
+                                .coerceIn(-travel, travel)
                         }
                     }
 
@@ -747,23 +1035,27 @@ object HomeHandleAnimatorHooker {
                     updateSettings()
                     mContext?.let { registerGlassLiveSync(it) }
 
-                    if (ChenInputEventDispatcher.isInited()) {
-                        ChenInputEventDispatcher.registerInputEventListener(object : ChenInputEventListener {
-                            override fun onInputEvent(inputEvent: InputEvent) {
-                                onInputEvent(inputEvent)
-                            }
-                        })
-                        Log.w("Art_Chen", "ChenInputEventDispatcher registered!")
-                    }
-
-                    val eventListener = object : BroadcastReceiver() {
-                        override fun onReceive(p0: Context?, p1: Intent?) {
-                            if (p1?.action == Intent.ACTION_USER_PRESENT) onUserPresent()
+                    // MODIFIED: 只注册一次，避免多个 NavigationBarInflaterView 导致事件重复处理
+                    if (!inputListenerRegistered) {
+                        if (ChenInputEventDispatcher.isInited()) {
+                            ChenInputEventDispatcher.registerInputEventListener(object : ChenInputEventListener {
+                                override fun onInputEvent(inputEvent: InputEvent) {
+                                    onInputEvent(inputEvent)
+                                }
+                            })
+                            Log.w("Art_Chen", "ChenInputEventDispatcher registered!")
                         }
-                    }
 
-                    val eventFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
-                    mContext!!.registerReceiver(eventListener, eventFilter)
+                        val eventListener = object : BroadcastReceiver() {
+                            override fun onReceive(p0: Context?, p1: Intent?) {
+                                if (p1?.action == Intent.ACTION_USER_PRESENT) onUserPresent()
+                            }
+                        }
+
+                        val eventFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
+                        mContext!!.registerReceiver(eventListener, eventFilter)
+                        inputListenerRegistered = true
+                    }
                 } catch (t: Throwable) {
                     Log.e("Art_Chen", "[HomeHandleAnimatorHooker] NavigationBarInflaterView ctor hook failed: $t")
                 }
@@ -809,13 +1101,20 @@ object HomeHandleAnimatorHooker {
                     // Run async
                     mHandler?.post {
                         applyGlassStyle()
-                        opacityHomeHandle(EventType.NORMAL)
-                        animateHomeHandleXYToNormal(EventType.NORMAL)
+                        // MODIFIED: 按当前实际所处状态初始化，避免在桌面重建导航栏时仍用应用内参数
+                        val initialType = if (mIsInHome) EventType.HOME else EventType.NORMAL
+                        opacityHomeHandle(initialType)
+                        animateHomeHandleXYToNormal(initialType)
                         animateZoomTo(
                             normalSettings.scaleX,
                             normalSettings.scaleY,
                             normalSettings.scaleAnimDuration
                         )
+                        scheduleGlassRefresh()
+                        scheduleReconcile(600)
+                        // 启动后按当前应用/桌面状态应用沉浸留白
+                        mHandler?.removeCallbacks(immersiveInsetPost)
+                        mHandler?.postDelayed(immersiveInsetPost, 300)
                     }
                 } catch (t: Throwable) {
                     Log.e("Art_Chen", "[HomeHandleAnimatorHooker] inflateLayout hook failed: $t")
@@ -865,13 +1164,21 @@ object HomeHandleAnimatorHooker {
                     if (orientationFor == 0) {
                         val followEnabledNow = mainPrefs.getBoolean("home_handle_follow_enabled", true)
                         val followMaxNow = mainPrefs.getInt("home_handle_follow_max", 160)
-                        val extra = when {
+                        val baseExtra = when {
                             isTurboMode && followEnabledNow -> maxOf(origBarHeight, followMaxNow)
                             isTurboMode -> origBarHeight
                             followEnabledNow -> followMaxNow
                             else -> 0
                         }
-                        lp.height = origBarHeight + extra
+                        // MODIFIED: 垂直偏移允许负数（向上移动）后，窗口必须向上预留对应行程，
+                        //  否则药丸上移会被导航栏窗口裁剪。取三种状态中最大的向上偏移量。
+                        var upwardOffset = 0
+                        EventType.values().forEach { t ->
+                            val offset =
+                                mainPrefs.getInt("home_handle_setting_offsety_${t.name.lowercase()}", 0)
+                            if (-offset > upwardOffset) upwardOffset = -offset
+                        }
+                        lp.height = origBarHeight + maxOf(baseExtra, upwardOffset)
                     }
 
                     lateinit var inset: Insets
@@ -893,11 +1200,25 @@ object HomeHandleAnimatorHooker {
                         inset = Reflect.callMethod(insetsProviderOverride, "getInsetsSize") as Insets
                     }
 
-                    if (mainPrefs.getBoolean("chen_home_handle_no_space", false) && orientationFor == 0) {
-                        inset = if (isAboveU) {
-                            Insets.of(inset.left, 0, inset.right, 0)
-                        } else {
-                            Insets.of(inset.left, lp.height, inset.right, 0)
+                    val noSpace = mainPrefs.getBoolean("chen_home_handle_no_space", false)
+                    if (noSpace && orientationFor == 0 && isAboveU) {
+                        // MODIFIED: 首帧即正确。直接按最新顶部应用决定底部占位，
+                        //  不再逐帧改 inset（每帧都要跨进程让应用重排，必然掉帧）。
+                        val topPackage = resolveTopPackage()
+                        val bottom =
+                            if (topPackage != null && liftApps.contains(topPackage)) {
+                                inset.bottom
+                            } else {
+                                0
+                            }
+                        inset = Insets.of(inset.left, inset.top, inset.right, bottom)
+                    } else if (noSpace && orientationFor == 0) {
+                        // pre-U：底部占位由 top 字段表达，保持原逻辑
+                        val topPackage = resolveTopPackage()
+                        val keepPlaceholder =
+                            topPackage != null && liftApps.contains(topPackage)
+                        if (!keepPlaceholder) {
+                            inset = Insets.of(inset.left, lp.height, inset.right, 0)
                         }
                     } else if (isTurboMode) {
                         inset = if (isAboveU) {
@@ -932,6 +1253,7 @@ object HomeHandleAnimatorHooker {
             )
             reposition.intercept { chain ->
                 orientation = chain.args[0] as Int
+                navigationBarInstance = chain.thisObject
                 chain.proceed()
             }
         }
@@ -956,6 +1278,7 @@ object HomeHandleAnimatorHooker {
                 if (topActivityObserver == null) topActivityObserver = instance
 
                 val currentTopActivity = queryTopActivity(instance) ?: return@intercept result
+                currentTopPackage = currentTopActivity.packageName
 
                 val mInSmallWindow = Reflect.getBooleanField(instance, "mInSmallWindow")
 
@@ -992,36 +1315,11 @@ object HomeHandleAnimatorHooker {
             parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
         )
         setDarkIntensity.intercept { chain ->
-            // 容错包裹
-            try {
-                val instance = chain.thisObject
-                if (instance != null) {
-                    if (mDarkColor == -1) {
-                        mDarkColor = Reflect.getIntField(instance, "mDarkColor")
-                        mLightColor = Reflect.getIntField(instance, "mLightColor")
-                        mNavigationHandle = instance
-                    } else {
-                        Reflect.setIntField(instance, "mDarkColor", mDarkColor)
-                        Reflect.setIntField(instance, "mLightColor", mLightColor)
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.e("Art_Chen", "[HomeHandleAnimatorHooker] setDarkIntensity hook failed: $t")
-            }
             val result = chain.proceed()
-            // 系统会根据当前应用底色重设药丸颜色；柔光玻璃开启时只压低不透明度，
-            // 保留自适应颜色，保证白底/深底应用里都清晰可见。
-            if (glassApplied) {
-                runCatching {
-                    val paint = Reflect.getObjectField(chain.thisObject, "mPaint") as? Paint
-                    if (paint != null) {
-                        if (origPaintColor >= 0) {
-                            paint.color = blendColor(origPaintColor, glassTintColor, 0.45f)
-                        }
-                        paint.alpha = glassFillAlpha * 255 / 100
-                    }
-                }
-            }
+            // 系统已根据当前应用底色重算 mPaint 颜色。先记录该最新底色，再叠加用户色调，
+            // 保证进入 App / 回到桌面时明暗自适应同步更新，不会沿用旧色压暗。
+            captureSystemPaintBase()
+            applyGlassPaintTint()
             result
         }
 
@@ -1184,6 +1482,7 @@ object HomeHandleAnimatorHooker {
                         val result = chain.proceed()
                         // 容错：该回调可能在 inflateLayout 之前触发，此时 mHomeHandle 尚未初始化
                         runCatching {
+                            navigationBarInstance = chain.thisObject
                             isHidden = Reflect.getBooleanField(
                                 chain.thisObject,
                                 "mShowOrientedHandleForImmersiveMode"
@@ -1202,8 +1501,12 @@ object HomeHandleAnimatorHooker {
                                 Log.w("Art_Chen", "[HH] immersive on -> hide handle")
                             } else if (!systemHandleHidden) {
                                 Log.w("Art_Chen", "[HH] immersive off -> show handle")
-                                opacityHomeHandle(EventType.NORMAL)
+                                opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
+                                scheduleGlassRefresh()
+                                scheduleReconcile(400)
                             }
+                            // 全屏/退出全屏由系统自身的 updateViewLayout 触发重排，
+                            //  inset 只与顶部应用/沉浸开关有关，无需额外延迟重排
                         }.onFailure { Log.w("Art_Chen", "[HH] immersive setWindowState hook error: $it") }
                         result
                     }
@@ -1227,12 +1530,20 @@ object HomeHandleAnimatorHooker {
             if (hidden != systemHandleHidden) {
                 systemHandleHidden = hidden
                 Log.w("Art_Chen", "[HH] systemHandleHidden=$hidden")
+                // 注意：底部 inset 只取决于顶部应用与沉浸开关，与手势条隐藏状态无关，
+                //  这里不再重排导航栏，避免隐藏/显示动画期间引发额外的布局跳变。
             }
             // 系统由隐藏恢复显示：重新应用模块自定义透明度，
             //  避免恢复后停留在系统 alpha(1.0)，直到下一次事件才同步（透明度跳变）
             if (!hidden && wasHidden) {
                 runCatching {
-                    if (!isHidden) opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
+                    if (!isHidden) {
+                        opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
+                        // 与控制中心隐藏再显示的恢复路径保持一致：
+                        //  系统重新显示小白条时同步刷新玻璃背景与状态，避免压暗/模糊残留。
+                        scheduleGlassRefresh()
+                        scheduleReconcile(400)
+                    }
                 }.onFailure { Log.w("Art_Chen", "[HH] restore opacity after unhide failed: $it") }
             }
         }
@@ -1248,7 +1559,22 @@ object HomeHandleAnimatorHooker {
                     Reflect.findMethod(visCtrlCls, "computeShouldHide", paramCount = 0)
                 computeShouldHide.intercept { chain ->
                     val result = chain.proceed()
-                    systemHandleHidden = (result as? Boolean) ?: false
+                    val hidden = (result as? Boolean) ?: false
+                    val wasHidden = systemHandleHidden
+                    systemHandleHidden = hidden
+                    // 注意：底部 inset 与隐藏状态无关，不再在此触发导航栏重排，避免过渡期抖动
+                    // 系统解除隐藏但未走 setViewAlphaImmediate（updateHomeHandleTransparent
+                    // 使用 Folme 动画路径）时，主动恢复模块透明度，避免“应显示却一直不可见”。
+                    if (wasHidden && !hidden) {
+                        runCatching {
+                            if (!isHidden) {
+                                opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
+                                scheduleGlassRefresh()
+                            }
+                        }.onFailure {
+                            Log.w("Art_Chen", "[HH] restore after computeShouldHide failed: $it")
+                        }
+                    }
                     result
                 }
                 val setViewAlpha = Reflect.findMethod(

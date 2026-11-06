@@ -262,6 +262,25 @@ fun MiuiExtraSettingsScreen(
                     homeHandleImmersive = it
                     save(PREFS_MAIN, "chen_home_handle_no_space", it)
                 }
+                if (homeHandleImmersive) {
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent().setClassName(
+                                    context,
+                                    "moe.chenxy.miuiextra.view.activity.LiftAppPickerActivity",
+                                ),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("应用内抬高（保留系统占位）") }
+                    Text(
+                        text = "选中的应用在沉浸模式下仍保留系统原始占位：底栏按钮不会被小白条遮挡，" +
+                            "长按也不会落进底部手势区；未选中的应用保持沉浸透明。默认：微信、抖音。",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 OutlinedButton(
                     onClick = {
                         context.startActivity(
