@@ -1201,24 +1201,25 @@ object HomeHandleAnimatorHooker {
                     }
 
                     val noSpace = mainPrefs.getBoolean("chen_home_handle_no_space", false)
-                    if (noSpace && orientationFor == 0 && isAboveU) {
-                        // MODIFIED: 首帧即正确。直接按最新顶部应用决定底部占位，
-                        //  不再逐帧改 inset（每帧都要跨进程让应用重排，必然掉帧）。
+                    if (noSpace && orientationFor == 0) {
+                        // MODIFIED: 白名单应用与桌面都不改动 inset，始终保持系统原始占位。
+                        //  导航栏对外只有一份全局 inset，不是按应用分发；勾选应用与桌面若取不同值，
+                        //  上滑回桌面（顶部包名提前切到 com.miui.home）又取消手势时 inset 会 60→0→60
+                        //  反复变化，正在画面里的应用被强制重排，表现为小白条占位抖动；
+                        //  从桌面进入应用时首帧也可能先按桌面值布局、下一帧再跳占位。
+                        //  勾选应用与桌面取相同值（系统原始值）即可从根源消除这两类抖动，
+                        //  只有未勾选的沉浸应用才下发 0。
                         val topPackage = resolveTopPackage()
-                        val bottom =
-                            if (topPackage != null && liftApps.contains(topPackage)) {
-                                inset.bottom
-                            } else {
-                                0
-                            }
-                        inset = Insets.of(inset.left, inset.top, inset.right, bottom)
-                    } else if (noSpace && orientationFor == 0) {
-                        // pre-U：底部占位由 top 字段表达，保持原逻辑
-                        val topPackage = resolveTopPackage()
-                        val keepPlaceholder =
-                            topPackage != null && liftApps.contains(topPackage)
+                        val keepPlaceholder = topPackage == null ||
+                            topPackage == "com.miui.home" ||
+                            liftApps.contains(topPackage)
                         if (!keepPlaceholder) {
-                            inset = Insets.of(inset.left, lp.height, inset.right, 0)
+                            inset = if (isAboveU) {
+                                Insets.of(inset.left, inset.top, inset.right, 0)
+                            } else {
+                                // pre-U：底部占位由 top 字段表达
+                                Insets.of(inset.left, lp.height, inset.right, 0)
+                            }
                         }
                     } else if (isTurboMode) {
                         inset = if (isAboveU) {
