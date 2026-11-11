@@ -53,12 +53,6 @@ object SystemGestureRelayHooker {
     /** 手势区判定高度（导航栏 + 手势缓冲区，display 坐标系底部向上约 350px） */
     private const val GESTURE_AREA_HEIGHT = 350
 
-    /** pilfer 后转发会话的存活时长（等待 recents 事件接管） */
-    private const val PILFER_SESSION_TIMEOUT = 2000L
-
-    /** 清理 pilfer 后转发会话的 Runnable（SystemGesturesPointerEventListener 无 Handler，用主线程） */
-    private var pilferSessionCleanup: Runnable? = null
-
     @Volatile
     private var relayBinder: IBinder? = null
 
@@ -134,11 +128,11 @@ object SystemGestureRelayHooker {
                         return@intercept result
                     }
                     MotionEvent.ACTION_CANCEL -> {
-                        // pilfer 抢占时不清会话，保留 activeDownTime 供
-                        // TouchEventTracker 转发点在同一 downTime 会话内继续匹配转发
+                        // pilfer 抢占通知：手指仍在屏幕上，保留 activeDownTime 供
+                        // TouchEventTracker 在同一 downTime 会话内继续补流。
+                        // 不转发该 CANCEL，避免 SystemUI 把 pilfer 误判为真实松手；
+                        // 也不设置超时清理，否则按住不动超过阈值会丢失后续 MOVE/UP。
                         if (event.downTime != activeDownTime) return@intercept result
-                        relayEvent(binder, event)
-                        schedulePilferSessionCleanup()
                         return@intercept result
                     }
                 }
@@ -171,8 +165,11 @@ object SystemGestureRelayHooker {
                 val binder = relayBinder ?: return@intercept result
                 try {
                     relayEvent(binder, event)
-                    if (event.actionMasked == MotionEvent.ACTION_UP) {
-                        cancelPilferSessionCleanup()
+                    // UP / CANCEL 都是物理事件流的终点，结束会话；不设超时清理，
+                    // 保证按住不动任意时长都能继续收到后续 MOVE/UP。
+                    if (event.actionMasked == MotionEvent.ACTION_UP ||
+                        event.actionMasked == MotionEvent.ACTION_CANCEL
+                    ) {
                         activeDownTime = -1L
                     }
                 } catch (t: Throwable) {
@@ -182,33 +179,6 @@ object SystemGestureRelayHooker {
             }
             Log.w(TAG, "[GestureRelay] TouchEventTracker hooked")
         }.onFailure { Log.w(TAG, "[GestureRelay] TouchEventTracker hook failed: $it") }
-    }
-
-    /** pilfer 后延时清理转发会话（无新事件源接管则超时结束） */
-    private fun schedulePilferSessionCleanup() {
-        cancelPilferSessionCleanup()
-        val r = Runnable {
-            if (activeDownTime != -1L) {
-                Log.w(TAG, "[GestureRelay] pilfer session timeout, reset")
-                activeDownTime = -1L
-            }
-            pilferSessionCleanup = null
-        }
-        pilferSessionCleanup = r
-        // system_server 主线程即 WMS/ATMS 线程，直接复用
-        runCatching {
-            Handler(android.os.Looper.getMainLooper())
-                .postDelayed(r, PILFER_SESSION_TIMEOUT)
-        }
-    }
-
-    private fun cancelPilferSessionCleanup() {
-        pilferSessionCleanup?.let { r ->
-            runCatching {
-                Handler(android.os.Looper.getMainLooper()).removeCallbacks(r)
-            }
-        }
-        pilferSessionCleanup = null
     }
 
     /** 判断事件按下位置是否位于屏幕底部手势区 */

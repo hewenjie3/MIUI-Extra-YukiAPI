@@ -100,7 +100,7 @@ object ChenInputEventDispatcher {
                     arrayOf(inputEventListenerCls)
                 ) { _, _, args ->
                     val ev = args?.get(0) as InputEvent
-                    dispatchDedup(ev)
+                    dispatchDedup(ev, false)
                 }
 
                 mInputEventReceiver = createInputEventReceiver(
@@ -124,7 +124,7 @@ object ChenInputEventDispatcher {
                 appClassLoader,
                 arrayOf(miuiGestureListenerClass)
             ) { _, _, args ->
-                notifyListeners(args?.get(0) as InputEvent)
+                notifyListeners(args?.get(0) as InputEvent, false)
             }
             val miuiGestureMonitorInstance = Reflect.callStaticMethod(
                 miuiGestureMonitorClass,
@@ -222,7 +222,7 @@ object ChenInputEventDispatcher {
                             data.readParcelable<MotionEvent>(MotionEvent::class.java.classLoader)
                         }.getOrNull() ?: return true
                         mainHandler.post {
-                            dispatchDedup(ev)
+                            dispatchDedup(ev, true)
                             ev.recycle()
                         }
                         return true
@@ -247,7 +247,7 @@ object ChenInputEventDispatcher {
      * （eventTime 与 action 完全一致），按 (eventTime, actionMasked) 去重；
      * pilfer 后 monitor 通道被 CANCEL 终结，relay 通道无缝接管后续事件。
      */
-    private fun dispatchDedup(inputEvent: InputEvent) {
+    private fun dispatchDedup(inputEvent: InputEvent, fromRelay: Boolean) {
         if (inputEvent is MotionEvent) {
             val key = inputEvent.eventTime * 8 + inputEvent.actionMasked
             synchronized(recentKeys) {
@@ -258,13 +258,13 @@ object ChenInputEventDispatcher {
                 }
             }
         }
-        notifyListeners(inputEvent)
+        notifyListeners(inputEvent, fromRelay)
     }
 
-    private fun notifyListeners(inputEvent: InputEvent) {
+    private fun notifyListeners(inputEvent: InputEvent, fromRelay: Boolean) {
         try {
             for (listener in listeners) {
-                listener.onInputEvent(inputEvent)
+                listener.onInputEvent(inputEvent, fromRelay)
             }
         } catch (t: Throwable) {
             Log.e(TAG, "[ChenInputEventDispatcher] notify failed: $t")
@@ -281,5 +281,10 @@ object ChenInputEventDispatcher {
 }
 
 interface ChenInputEventListener {
-    fun onInputEvent(inputEvent: InputEvent)
+    /**
+     * @param inputEvent 触摸事件
+     * @param fromRelay true 表示来自 system_server relay 通道（pilfer 后的真实事件流），
+     *                   false 表示来自 SystemUI monitor 通道
+     */
+    fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean)
 }

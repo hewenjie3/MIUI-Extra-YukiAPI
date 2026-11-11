@@ -42,10 +42,6 @@
             android:exported="false"
             android:parentActivityName=".view.activity.SettingsActivity" />
         <activity
-            android:name=".view.activity.HomeHandleGlassActivity"
-            android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity" />
-        <activity
             android:name=".view.activity.LiftAppPickerActivity"
             android:exported="false"
             android:parentActivityName=".view.activity.SettingsActivity" />

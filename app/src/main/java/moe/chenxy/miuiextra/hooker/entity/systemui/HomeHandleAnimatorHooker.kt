@@ -7,15 +7,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Insets
-import android.graphics.LinearGradient
-import android.graphics.Paint
 import android.graphics.Point
-import android.graphics.RadialGradient
-import android.graphics.RectF
-import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -28,28 +21,15 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.TextView
 import android.widget.Toast
-import androidx.core.graphics.blue
 import android.util.AttributeSet
 import android.view.LayoutInflater
 import android.view.ViewGroup
-import androidx.core.graphics.green
-import androidx.core.graphics.red
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 import moe.chenxy.miuiextra.xposed.intercept
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.clearMiBackgroundBlendColorCompat
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.getPassWindowBlurEnabled
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.isSupportMiBlur
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setMiBackgroundBlurRadius
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setMiGlassBlurRadiusCompat
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setMiGlassCompat
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setMiViewBlurModeCompat
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setMiViewMaterialTypeCompat
-import moe.chenxy.miuiextra.hooker.entity.systemui.MiBlurCompatUtils.setPassWindowBlurEnabledCompat
 import moe.chenxy.miuiextra.utils.ChenUtils
 import kotlin.math.abs
-import kotlin.math.roundToInt
 
 
 object HomeHandleAnimatorHooker {
@@ -69,44 +49,6 @@ object HomeHandleAnimatorHooker {
     }
 
     private val mainPrefs = Prefs("chen_main_settings")
-
-    // 系统 notification_glass_params_normal（42 项），柔光玻璃的标准参数
-    private val GLASS_PARAMS = floatArrayOf(
-        0.67f, 0.16f, 0.09f, 0f,
-        0.24f, 1.4f, -0.02f, 0.30f,
-        0.6f, 1.0f, 0.03f, 1.0f,
-        1.0f, 1.0f, 0.10f, 0.2f,
-        0.3f, 1.0f, 1.0f, 72.0f,
-        3.8f, 80.0f, 800.0f, 1.2f,
-        1.0f, -0.4f, 0.6f, -0.8f,
-        1.4f, 0.7f, 0.8f, 1.15f,
-        4.0f, 2.0f, 0f, 0f,
-        0f, 0f, 0f, 0f,
-        0f, 0f
-    )
-    private val EMPTY_GLASS_PARAMS = FloatArray(GLASS_PARAMS.size)
-
-    // 玻璃色调预设（RGB，用于兼容旧版索引配置；新配置直接保存 ARGB 色值）
-    private val GLASS_TINT_PRESETS = intArrayOf(
-        0xFFFFFF, // 纯白
-        0xBFD8FF, // 冷蓝
-        0xBFF6F0, // 冰青
-        0xFFE6BF, // 暖金
-        0xE3C9FF, // 浅紫
-    )
-
-    private fun presetTintColor(index: Int): Int =
-        (GLASS_TINT_PRESETS.getOrElse(index.coerceIn(0, GLASS_TINT_PRESETS.lastIndex)) {
-            GLASS_TINT_PRESETS[0]
-        }) or 0xFF000000.toInt()
-
-    private fun blendColor(base: Int, overlay: Int, weight: Float): Int {
-        val w = weight.coerceIn(0f, 1f)
-        val r = (Color.red(base) * (1 - w) + Color.red(overlay) * w).toInt()
-        val g = (Color.green(base) * (1 - w) + Color.green(overlay) * w).toInt()
-        val b = (Color.blue(base) * (1 - w) + Color.blue(overlay) * w).toInt()
-        return Color.argb(Color.alpha(base), r, g, b)
-    }
 
     @Volatile
     var mIsInHome = false
@@ -166,59 +108,27 @@ object HomeHandleAnimatorHooker {
         var followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
         var followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
 
-        // 柔光玻璃：开关 + 可 DIY 参数（均可在设置页调节，广播实时下发到本进程）
-        var useGlass = mainPrefs.getBoolean("chen_home_handle_glass", false)
-        // 药丸不透明度（0-100，越高越实、越低越通透）
-        var glassFillAlpha = 20
-        // 系统材质模糊半径（px，小/大）
-        var glassBlurSmall = 18
-        var glassBlurBig = 76
-        // 棱边、斜向反光、顶部提亮、底部压暗强度（0-100）
-        var glassEdgeStrength = 75
-        var glassSheenStrength = 55
-        var glassTopLight = 90
-        var glassBottomDark = 30
-        // 色调 ARGB（新配置）；旧配置为 0-4 预设索引
-        var glassTintColor = presetTintColor(0)
-        var glassApplied = false
         var homeHandleReady = false
-        // MODIFIED: 记录系统最后一次写入 mPaint 的底色与透明度（未叠加模块色调）。
-        //  原实现只在首次应用玻璃时缓存 origPaintColor，进入 App / 回到桌面后系统自适应色变化，
-        //  仍按旧色混合，导致玻璃小白条压暗且在桌面上不恢复。
-        var systemPaintColor = -1
-        var systemPaintAlpha = -1
-        // 参数变化标记：置 true 后 onDraw 下一帧重建渐变
-        var glassDirty = false
-        var glassLiveSyncRegistered = false
+        var liveSyncRegistered = false
+        // 模块目标不透明度（0-1）。系统会多次把手势条 alpha 写回 1.0，
+        // 通过 NavigationHandle.setAlpha hook 统一乘上该系数，保证透明度不被系统覆盖。
+        var moduleAlpha = 1f
+        // 模块自身写 alpha 时置位，hook 内据此跳过多余缩放，避免二次相乘。
+        var internalAlphaWrite = false
         // 设置页动画参数实时预览回调（在状态机函数定义完成后赋值）
         var animPreview: (() -> Unit)? = null
         val animPreviewPost = Runnable { animPreview?.invoke() }
+        // 预览时若目标值与当前值一致（只改了时长），用这些标志制造可见的起始差值演示时长
+        var previewDemoAlpha = false
+        var previewDemoScale = false
+        var previewDemoXy = false
+        // 上一次广播的动画参数快照，用于识别「只改了时长」的场景
+        val lastPreviewValues = HashMap<String, String>(32)
         // 最近一次 setWindowState 回调的 NavigationBar 实例，用于纠偏时重新读取沉浸标志
         var navigationBarInstance: Any? = null
         // 输入监听/解锁广播只注册一次：导航栏可能构造多个 NavigationBarInflaterView，
         // 重复注册会让每个触摸事件被处理 3 次，引发透明度/缩放动画互相打断（偶发状态异常）。
         var inputListenerRegistered = false
-
-        /** 从 libxposed 远程配置读取全部玻璃参数 */
-        fun readGlassPrefs() {
-            useGlass = mainPrefs.getBoolean("chen_home_handle_glass", false)
-            glassFillAlpha = mainPrefs.getInt("chen_glass_fill_alpha", 20).coerceIn(0, 100)
-            glassBlurSmall = mainPrefs.getInt("chen_glass_blur_small", 18).coerceIn(0, 60)
-            glassBlurBig = mainPrefs.getInt("chen_glass_blur_big", 76).coerceIn(0, 240)
-            glassEdgeStrength = mainPrefs.getInt("chen_glass_edge", 75).coerceIn(0, 100)
-            glassSheenStrength = mainPrefs.getInt("chen_glass_sheen", 55).coerceIn(0, 100)
-            glassTopLight = mainPrefs.getInt("chen_glass_top_light", 90).coerceIn(0, 100)
-            glassBottomDark = mainPrefs.getInt("chen_glass_bottom_dark", 30).coerceIn(0, 100)
-            val storedColor = mainPrefs.getInt("chen_glass_tint_color", Int.MIN_VALUE)
-            glassTintColor = if (storedColor != Int.MIN_VALUE) {
-                storedColor
-            } else {
-                presetTintColor(mainPrefs.getInt("chen_glass_tint", 0))
-            }
-        }
-
-        /** 当前色调 RGB（不含 alpha） */
-        fun tintRgb(): Int = glassTintColor and 0x00FFFFFF
 
         var topActivityObserver: Any? = null
 
@@ -269,120 +179,6 @@ object HomeHandleAnimatorHooker {
                 }
             }
             return currentTopPackage
-        }
-
-        /**
-         * 应用/清除小白条的柔光玻璃材质。
-         * 调用序列与系统 ModalMiPlayGlassEffect 保持一致。
-         */
-        fun applyGlassStyle() {
-            if (!homeHandleReady) return
-            runCatching {
-                if (useGlass) {
-                    if (glassApplied) return
-                    val small = glassBlurSmall.coerceIn(0, 60)
-                    val big = glassBlurBig.coerceIn(0, 240)
-                    mHomeHandle.setMiViewBlurModeCompat(1)
-                    mHomeHandle.setMiGlassBlurRadiusCompat(small, big)
-                    mHomeHandle.setMiViewMaterialTypeCompat(1)
-                    mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
-                    // 自适应半透明玻璃：沿用系统根据当前底色算出的颜色，只压低不透明度。
-                    // MODIFIED: 每次应用都重新记录系统当前自适应底色，避免沿用启动时的旧色。
-                    val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint
-                    if (paint != null) {
-                        systemPaintColor = paint.color
-                        systemPaintAlpha = paint.alpha
-                        // 在系统自适应底色上叠加用户色调，保留明暗适应的同时让颜色可感知
-                        paint.color = blendColor(systemPaintColor, glassTintColor, 0.45f)
-                        paint.alpha = glassFillAlpha * 255 / 100
-                    }
-                    glassDirty = true
-                    glassApplied = true
-                    runCatching { mHomeHandle.invalidate() }
-                    Log.w(
-                        "Art_Chen",
-                        "[HH] glass applied small=$small big=$big fillAlpha=$glassFillAlpha " +
-                            "edge=$glassEdgeStrength sheen=$glassSheenStrength top=$glassTopLight " +
-                            "bottom=$glassBottomDark tint=#${Integer.toHexString(glassTintColor)} " +
-                            "size=${mHomeHandle.width}x${mHomeHandle.height}"
-                    )
-                } else if (glassApplied) {
-                    mHomeHandle.setMiViewBlurModeCompat(0)
-                    mHomeHandle.clearMiBackgroundBlendColorCompat()
-                    mHomeHandle.setMiGlassCompat(EMPTY_GLASS_PARAMS)
-                    mHomeHandle.setMiViewMaterialTypeCompat(0)
-                    val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint
-                    if (paint != null) {
-                        if (systemPaintColor >= 0) paint.color = systemPaintColor
-                        if (systemPaintAlpha >= 0) paint.alpha = systemPaintAlpha
-                    }
-                    glassApplied = false
-                    Log.w("Art_Chen", "[HH] glass material cleared")
-                }
-            }.onFailure { Log.w("Art_Chen", "[HH] applyGlassStyle failed: $it") }
-        }
-
-        /**
-         * 记录系统刚写入的自适应底色。
-         * 只能在系统 setDarkIntensity 执行完之后调用，否则会把模块叠加过色调的颜色
-         * 误当成系统底色，反复混合导致颜色漂移。
-         */
-        fun captureSystemPaintBase() {
-            if (!homeHandleReady) return
-            runCatching {
-                val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint ?: return
-                systemPaintColor = paint.color
-                systemPaintAlpha = paint.alpha
-            }.onFailure { Log.w("Art_Chen", "[HH] captureSystemPaintBase failed: $it") }
-        }
-
-        /** 在已记录的系统底色上叠加模块色调/透明度。 */
-        fun applyGlassPaintTint() {
-            if (!homeHandleReady || !glassApplied || systemPaintColor < 0) return
-            runCatching {
-                val paint = Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint ?: return
-                paint.color = blendColor(systemPaintColor, glassTintColor, 0.45f)
-                paint.alpha = glassFillAlpha * 255 / 100
-                glassDirty = true
-            }.onFailure { Log.w("Art_Chen", "[HH] applyGlassPaintTint failed: $it") }
-        }
-
-        /**
-         * 强制刷新背景模糊采样。
-         *
-         * 仅重复下发相同材质参数时，系统会判定“状态未变化”而跳过重建模糊层，
-         * 表现为 App / 桌面切换后玻璃条仍采样上一屏内容（压暗、模糊），
-         * 直到下滑控制中心让小白条隐藏再显示才恢复。
-         * 这里先关闭模糊、下一帧再开启，强制系统重建模糊层并重新采样。
-         */
-        fun refreshGlassBackdrop() {
-            if (!homeHandleReady || !glassApplied) return
-            runCatching {
-                mHomeHandle.setMiViewBlurModeCompat(0)
-                mHomeHandle.setMiGlassBlurRadiusCompat(glassBlurSmall, glassBlurBig)
-                mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
-                mHomeHandle.setMiViewMaterialTypeCompat(1)
-                runCatching { mHomeHandle.invalidate() }
-                mHandler?.postDelayed({
-                    if (!glassApplied) return@postDelayed
-                    runCatching {
-                        mHomeHandle.setMiViewBlurModeCompat(1)
-                        mHomeHandle.setMiGlassBlurRadiusCompat(glassBlurSmall, glassBlurBig)
-                        mHomeHandle.setMiGlassCompat(GLASS_PARAMS)
-                        mHomeHandle.setMiViewMaterialTypeCompat(1)
-                        applyGlassPaintTint()
-                        glassDirty = true
-                        runCatching { mHomeHandle.invalidate() }
-                    }.onFailure { Log.w("Art_Chen", "[HH] refreshGlassBackdrop(enable) failed: $it") }
-                }, 32)
-            }.onFailure { Log.w("Art_Chen", "[HH] refreshGlassBackdrop failed: $it") }
-        }
-
-        /** 在窗口切换动画/壁纸重绘完成后延时刷新玻璃背景。 */
-        fun scheduleGlassRefresh() {
-            if (!useGlass) return
-            mHandler?.postDelayed({ refreshGlassBackdrop() }, 80)
-            mHandler?.postDelayed({ refreshGlassBackdrop() }, 420)
         }
 
         /** 请求导航栏重新布局，重新计算窗口高度与底部 inset。 */
@@ -439,10 +235,10 @@ object HomeHandleAnimatorHooker {
         }
 
         /**
-         * 注册配置实时同步接收器：设置页拖动滑杆后立即刷新玻璃观感（零延迟，无需重启 SystemUI）。
+         * 注册配置实时同步接收器：设置页修改参数后立即生效，无需重启 SystemUI。
          */
-        fun registerGlassLiveSync(ctx: Context) {
-            if (glassLiveSyncRegistered) return
+        fun registerLiveSync(ctx: Context) {
+            if (liveSyncRegistered) return
             runCatching {
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(context: Context?, intent: Intent?) {
@@ -450,56 +246,21 @@ object HomeHandleAnimatorHooker {
                         @Suppress("UNCHECKED_CAST")
                         val map = intent.getSerializableExtra(PrefsLiveSync.EXTRA_PREFS_MAP)
                             as? Map<String, String> ?: return
-                        useGlass = PrefsLiveSync.decodeBoolean(
-                            map["chen_home_handle_glass"], useGlass
-                        )
-                        glassFillAlpha = PrefsLiveSync.decodeInt(
-                            map["chen_glass_fill_alpha"], glassFillAlpha
-                        ).coerceIn(0, 100)
-                        glassBlurSmall = PrefsLiveSync.decodeInt(
-                            map["chen_glass_blur_small"], glassBlurSmall
-                        ).coerceIn(0, 60)
-                        glassBlurBig = PrefsLiveSync.decodeInt(
-                            map["chen_glass_blur_big"], glassBlurBig
-                        ).coerceIn(0, 240)
-                        glassEdgeStrength = PrefsLiveSync.decodeInt(
-                            map["chen_glass_edge"], glassEdgeStrength
-                        ).coerceIn(0, 100)
-                        glassSheenStrength = PrefsLiveSync.decodeInt(
-                            map["chen_glass_sheen"], glassSheenStrength
-                        ).coerceIn(0, 100)
-                        glassTopLight = PrefsLiveSync.decodeInt(
-                            map["chen_glass_top_light"], glassTopLight
-                        ).coerceIn(0, 100)
-                        glassBottomDark = PrefsLiveSync.decodeInt(
-                            map["chen_glass_bottom_dark"], glassBottomDark
-                        ).coerceIn(0, 100)
-                        val storedColor = PrefsLiveSync.decodeInt(
-                            map["chen_glass_tint_color"], Int.MIN_VALUE
-                        )
-                        glassTintColor = if (storedColor != Int.MIN_VALUE) {
-                            storedColor
-                        } else {
-                            presetTintColor(
-                                PrefsLiveSync.decodeInt(map["chen_glass_tint"], 0)
-                            )
-                        }
-                        // 强制重建渐变并重新下发材质参数；
-                        // 仅在开启状态下重置 glassApplied 以触发重设，关闭时保留以便走清理分支。
-                        glassDirty = true
-                        // MODIFIED: 只有玻璃相关参数变化时才重新下发材质，
-                        //  避免调整动画参数时反复重建玻璃导致短暂闪烁/消失。
-                        val glassChanged = map.keys.any {
-                            it == "chen_home_handle_glass" || it.startsWith("chen_glass_")
-                        }
-                        if (glassChanged) {
-                            if (useGlass) glassApplied = false
-                            applyGlassStyle()
-                        }
-                        if (homeHandleReady) {
-                            runCatching { mHomeHandle.invalidate() }
-                        }
-                        // MODIFIED: 占位白名单 / 沉浸开关变化后实时更新，无需重启 SystemUI
+                        // 识别本次真正变化的动画参数：只改时长时当前值与目标值相同，
+                        // 需要额外制造起始差值，否则动画没有可见效果。
+                        val state = if (mIsInHome) "home" else "normal"
+                        val firstSnapshot = lastPreviewValues.isEmpty()
+                        val changed = map.entries
+                            .filter { it.key.startsWith("home_handle_setting_") }
+                            .filter { lastPreviewValues[it.key] != it.value }
+                        changed.forEach { lastPreviewValues[it.key] = it.value }
+                        previewDemoAlpha = !firstSnapshot &&
+                            changed.any { it.key == "home_handle_setting_duration_alpha_$state" }
+                        previewDemoScale = !firstSnapshot &&
+                            changed.any { it.key == "home_handle_setting_duration_scale_$state" }
+                        previewDemoXy = !firstSnapshot &&
+                            changed.any { it.key == "home_handle_setting_duration_xy_$state" }
+                        // 占位白名单 / 沉浸开关变化后实时更新，无需重启 SystemUI
                         map[LIFT_APPS_KEY]?.let { raw ->
                             if (raw.startsWith("s:")) {
                                 liftApps = parseLiftApps(raw.substring(2))
@@ -509,8 +270,7 @@ object HomeHandleAnimatorHooker {
                             mHandler?.removeCallbacks(immersiveInsetPost)
                             mHandler?.post(immersiveInsetPost)
                         }
-                        // MODIFIED: 动画参数实时预览。设置页修改缩放/偏移/时长后立即按当前状态重放，
-                        //  避免「参数改了没反应」以及偶发残留隐藏状态。
+                        // 动画参数实时预览：设置页修改缩放/偏移/时长后立即按当前状态重放
                         if (map.keys.any {
                                 it.startsWith("home_handle_setting_") ||
                                     it == "home_handle_follow_enabled" ||
@@ -542,8 +302,8 @@ object HomeHandleAnimatorHooker {
                 } else {
                     ctx.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)
                 }
-                glassLiveSyncRegistered = true
-            }.onFailure { Log.w("Art_Chen", "[HH] register glass live sync failed: $it") }
+                liveSyncRegistered = true
+            }.onFailure { Log.w("Art_Chen", "[HH] register live sync failed: $it") }
         }
 
         fun updateSettings() {
@@ -555,9 +315,6 @@ object HomeHandleAnimatorHooker {
             disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
             followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
             followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
-            readGlassPrefs()
-            glassDirty = true
-            applyGlassStyle()
         }
 
         /**
@@ -612,6 +369,9 @@ object HomeHandleAnimatorHooker {
         fun animateHomeHandleX(duration: Long, offset: Float) {
             if (!this::xAnimator.isInitialized) {
                 xAnimator = ValueAnimator()
+                xAnimator.addUpdateListener {
+                    mHomeHandle.translationX = it.animatedValue as Float
+                }
             }
             // Turbo 模式使用更强弹性插值器，松手回落带明显回弹
             xAnimator.interpolator =
@@ -622,9 +382,6 @@ object HomeHandleAnimatorHooker {
             xAnimator.duration = duration
             xAnimator.setFloatValues(mHomeHandle.translationX, offset)
 
-            xAnimator.addUpdateListener {
-                mHomeHandle.translationX = it.animatedValue as Float
-            }
             xAnimator.start()
         }
 
@@ -648,16 +405,18 @@ object HomeHandleAnimatorHooker {
         }
 
         fun cancelHomeHandleXYAnim() {
-            xAnimator.cancel()
-            yAnimator.cancel()
+            if (this::xAnimator.isInitialized) xAnimator.cancel()
+            if (this::yAnimator.isInitialized) yAnimator.cancel()
+        }
+
+        fun settingsFor(type: EventType): HomeHandleSettings = when (type) {
+            EventType.NORMAL -> normalSettings
+            EventType.HOME -> onHomeSettings
+            EventType.PRESSED -> pressedSettings
         }
 
         fun animateHomeHandleXYToNormal(type: EventType) {
-            val setting = when (type) {
-                EventType.NORMAL -> normalSettings
-                EventType.HOME -> onHomeSettings
-                EventType.PRESSED -> pressedSettings
-            }
+            val setting = settingsFor(type)
             yOffset = setting.offsetY
             animateHomeHandleX(setting.xyAnimDuration, setting.offsetX)
             animateHomeHandleY(setting.xyAnimDuration, setting.offsetY)
@@ -671,19 +430,26 @@ object HomeHandleAnimatorHooker {
         }
 
         val doOnOpacityUpdate = ValueAnimator.AnimatorUpdateListener {
-            // Adjust alpha when doing anim
+            // 模块主动写 alpha：绕过 setAlpha hook 的透明度系数，避免二次相乘
+            internalAlphaWrite = true
             mHomeHandle.alpha = it.animatedValue as Float
+            internalAlphaWrite = false
         }
 
+        /** 读取状态对应的目标不透明度（transDegree 越大越透明）。 */
+        fun targetAlphaOf(type: EventType): Float =
+            1f - settingsFor(type).transDegree.toFloat() / 100f
+
         fun opacityHomeHandle(type: EventType) {
-            var notStart = false
             updateSettings()
 
             // MODIFIED: 系统要求隐藏、或模块自身处于沉浸隐藏(isHidden)时，不执行透明度动画（保持隐藏），
             //  避免全屏/沉浸/锁屏场景把已隐藏的小白条重新显示出来（全屏不自动隐藏问题）。
             if (systemHandleHidden || isHidden) {
                 if (this::alphaAnimator.isInitialized && alphaAnimator.isRunning) alphaAnimator.cancel()
+                internalAlphaWrite = true
                 mHomeHandle.alpha = 0f
+                internalAlphaWrite = false
                 return
             }
 
@@ -693,70 +459,24 @@ object HomeHandleAnimatorHooker {
             }
 
             // 直接 cancel 当前动画后按目标状态执行，保证松手回落一定发生
-            // （避免动画进行中 doOnEnd 递归续接丢失导致 PRESSED 卡死）
             if (alphaAnimator.isRunning) {
                 alphaAnimator.cancel()
             }
 
-            val duration =
-                when {
-                    type == EventType.HOME
-                        // Normal or Press to Home
-                    -> onHomeSettings.alphaAnimDuration
+            val setting = settingsFor(type)
+            val to = targetAlphaOf(type).coerceIn(0f, 1f)
+            moduleAlpha = to
+            // 过渡时长统一取目标状态的「透明程度时长」，参数与实际观感一一对应
+            alphaAnimator.duration = setting.alphaAnimDuration
+            alphaAnimator.setFloatValues(mHomeHandle.alpha, to)
 
-                    type == EventType.NORMAL && mHomeHandle.alpha != 0f
-                        // Pressed to Normal
-                    -> normalSettings.alphaAnimDuration * 2
+            mHandler?.removeCallbacks(opacityHomeHandleRunnable)
+            mHandler?.post(opacityHomeHandleRunnable)
 
-                    type == EventType.NORMAL
-                        // Home to Normal
-                    -> normalSettings.alphaAnimDuration
-
-                    else
-                        // Normal to Press
-                    -> pressedSettings.alphaAnimDuration
-                }
-
-            // MODIFIED: 不再改写系统 NavigationHandle 的 mDarkColor/mLightColor。
-            //  系统 setDarkIntensity 会用这两个颜色做明暗自适应插值，模块强行改写会让
-            //  进入 App / 回到桌面后的自适应色错乱（压暗不恢复）。颜色统一在
-            //  setDarkIntensity hook 的 applyGlassPaintTint() 中处理。
-            // 清理旧版本「小白条背景模糊」可能残留的 pass-window blur 状态
-            if (mHomeHandle.isSupportMiBlur() && mHomeHandle.getPassWindowBlurEnabled()) {
-                mHomeHandle.setMiBackgroundBlurRadius(0)
-                mHomeHandle.setPassWindowBlurEnabledCompat(false)
-            }
-
-            // Normal alpha
-            val to = when (type) {
-                EventType.HOME -> 1 - (onHomeSettings.transDegree.toFloat() / 100)
-                EventType.NORMAL -> 1 - (normalSettings.transDegree.toFloat() / 100)
-                else -> 1 - (pressedSettings.transDegree.toFloat() / 100)
-            }
-            if (mHomeHandle.alpha == to) notStart = true
-            alphaAnimator.setFloatValues(
-                mHomeHandle.alpha,
-                to
-            )
-            alphaAnimator.duration = duration
-
-            if (!notStart) {
-                mHandler?.removeCallbacks(opacityHomeHandleRunnable)
-                mHandler?.post(opacityHomeHandleRunnable)
-            }
-
-            when (type) {
-                EventType.NORMAL -> animateZoomTo(normalSettings.scaleX,
-                    normalSettings.scaleY,
-                    normalSettings.scaleAnimDuration)
-                EventType.HOME -> animateZoomTo(onHomeSettings.scaleX, onHomeSettings.scaleY, onHomeSettings.scaleAnimDuration)
-                else -> {
-                    // MODIFIED: Turbo 按压时纵向压扁至 70%，配合 pivotY=origBarHeight*1.5
-                    //  呈现「按进屏幕底部」的果冻感；松手回落 NORMAL/HOME 时自动恢复原设置值
-                    val squash = if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)) 0.7f else 1f
-                    animateZoomTo(pressedSettings.scaleX, pressedSettings.scaleY * squash, pressedSettings.scaleAnimDuration)
-                }
-            }
+            val squash = if (type == EventType.PRESSED &&
+                mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
+            ) 0.7f else 1f
+            animateZoomTo(setting.scaleX, setting.scaleY * squash, setting.scaleAnimDuration)
         }
         var motionTriggered = false
 
@@ -799,7 +519,6 @@ object HomeHandleAnimatorHooker {
                 val target = 1 - getSetting(type).transDegree / 100f
                 if (target > 0.01f && mHomeHandle.alpha < 0.05f) {
                     Log.w("Art_Chen", "[HH] reconcile: alpha=${mHomeHandle.alpha} -> $target ($type)")
-                    scheduleGlassRefresh()
                 }
                 // 幂等重放当前状态：修复状态参数未切换、alpha 被系统动画覆盖等问题
                 opacityHomeHandle(type)
@@ -812,20 +531,7 @@ object HomeHandleAnimatorHooker {
             mHandler?.postDelayed(reconcileRunnable, delayMs)
         }
 
-        // CANCEL(pilfer) 后等待 relay 通道 UP 的超时兜底，
-        // 防止 relay 链路异常导致手势条永久卡在 PRESSED 态
-        val pilferFallbackRunnable = Runnable {
-            if (motionTriggered) {
-                Log.w("Art_Chen", "[HH] relay UP timeout, fallback release")
-                val eventType = if (!mIsInHome) EventType.NORMAL else EventType.HOME
-                opacityHomeHandle(eventType)
-                animateHomeHandleXYToNormal(eventType)
-                motionTriggered = false
-            }
-        }
-
         fun releaseGesture() {
-            mHandler?.removeCallbacks(pilferFallbackRunnable)
             val eventType = if (!mIsInHome) EventType.NORMAL else EventType.HOME
             Log.w("Art_Chen", "[HH] release -> $eventType")
             opacityHomeHandle(eventType)
@@ -837,8 +543,6 @@ object HomeHandleAnimatorHooker {
             Log.w("Art_Chen", "[HH] leaveHome -> NORMAL")
             opacityHomeHandle(EventType.NORMAL)
             animateHomeHandleXYToNormal(EventType.NORMAL)
-            // App/桌面切换后强制刷新玻璃背景，避免残留上一屏模糊内容
-            scheduleGlassRefresh()
             scheduleReconcile(400)
             scheduleReconcile(1200)
             // MODIFIED: 同步下发 inset，确保应用首帧就按目标占位布局，避免先沉浸再抬高的闪烁
@@ -851,18 +555,49 @@ object HomeHandleAnimatorHooker {
                 opacityHomeHandle(EventType.HOME)
                 animateHomeHandleXYToNormal(EventType.HOME)
             }
-            // 即使本次因跟手动作跳过状态切换，也在动画结束后纠偏并刷新玻璃背景
-            scheduleGlassRefresh()
             scheduleReconcile(400)
             scheduleReconcile(1200)
             // MODIFIED: 同步下发 inset，回桌面时同样不留旧占位的一帧
             applyInsetImmediately()
         }
 
-        // 设置页动画参数实时预览：按当前所处状态（应用内/桌面）立即重放一次
+        // 设置页动画参数实时预览：按当前所处状态（应用内/桌面）立即重放一次。
+        // 只改时长时当前值与目标值相同，先写入一个可见的起始差值再动画，时长变化才能被观察到。
         animPreview = {
+            val demoAlpha = previewDemoAlpha
+            val demoScale = previewDemoScale
+            val demoXy = previewDemoXy
+            previewDemoAlpha = false
+            previewDemoScale = false
+            previewDemoXy = false
             if (homeHandleReady) {
                 val type = if (mIsInHome) EventType.HOME else EventType.NORMAL
+                updateSettings()
+                val setting = settingsFor(type)
+                if (demoAlpha && !systemHandleHidden && !isHidden) {
+                    val target = targetAlphaOf(type)
+                    if (abs(mHomeHandle.alpha - target) < 0.02f) {
+                        internalAlphaWrite = true
+                        mHomeHandle.alpha = if (target > 0.5f) 0.15f else 0.85f
+                        internalAlphaWrite = false
+                    }
+                }
+                if (demoScale) {
+                    if (abs(mHomeHandle.scaleX - setting.scaleX) < 0.02f) {
+                        mHomeHandle.scaleX = if (setting.scaleX > 0.2f) setting.scaleX * 0.6f else 0.6f
+                    }
+                    if (abs(mHomeHandle.scaleY - setting.scaleY) < 0.02f) {
+                        mHomeHandle.scaleY = if (setting.scaleY > 0.2f) setting.scaleY * 0.6f else 0.6f
+                    }
+                }
+                if (demoXy) {
+                    if (abs(mHomeHandle.translationX - setting.offsetX) < 1f) {
+                        mHomeHandle.translationX = setting.offsetX + 48f
+                    }
+                    if (abs(mHomeHandle.translationY - setting.offsetY) < 1f) {
+                        mHomeHandle.translationY = setting.offsetY - 28f
+                    }
+                }
                 opacityHomeHandle(type)
                 animateHomeHandleXYToNormal(type)
             }
@@ -875,7 +610,7 @@ object HomeHandleAnimatorHooker {
         // Cache Screen Height. IPC is expensive
         var screenRealHeight: Int
         var screenHeight: Int
-        fun onInputEvent(inputEvent: InputEvent) {
+        fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
             if (inputEvent is MotionEvent) {
                 // obtain the event to local runnable to fix the race condition
                 val motionEvent = MotionEvent.obtain(inputEvent)
@@ -946,10 +681,6 @@ object HomeHandleAnimatorHooker {
                     // 跟手闭环：DOWN -> PRESSED；MOVE -> 按开关跟随手指（行程 followMaxVal）；UP -> 回落基准态
                     if (motionEvent.actionMasked == MotionEvent.ACTION_MOVE && motionTriggered) {
                         cancelHomeHandleXYAnim()
-                        // relay 接管期间 MOVE 流仍在持续时刷新兜底定时器，
-                        // 避免慢速滑动（>600ms 无 UP）被误判为 relay 失联而提前回落
-                        mHandler?.removeCallbacks(pilferFallbackRunnable)
-                        mHandler?.postDelayed(pilferFallbackRunnable, 600)
                         if (followEnabled && orientation == 0) {
                             // Turbo 跟手系数 1.0（1:1 完全跟手），普通模式 0.45
                             val factorY = if (isBoostMode) 1.0f else 0.45f
@@ -964,19 +695,20 @@ object HomeHandleAnimatorHooker {
                         }
                     }
 
-                    // 同时处理 ACTION_CANCEL（手势被系统接管时不会收到 UP），避免卡在 PRESSED；
-                    // relay 链路可用时 CANCEL 意味着事件流被 system_server pilfer 抢占，
-                    // 后续 MOVE/UP 由 relay 通道无缝接管，保持手势态等待 relay UP 继续跟手
+                    // ACTION_CANCEL 的两种来源必须区分：
+                    //  1) monitor 通道的 CANCEL：pilfer 抢占通知，手指仍在屏幕上，
+                    //     后续 MOVE/UP 由 relay 通道接管，保持 PRESSED 等待真实松手；
+                    //  2) relay 通道的 CANCEL：物理事件流真正结束，按松手处理。
+                    // 不再使用固定超时兜底，否则按住不动超过阈值会被提前松开。
                     if ((motionEvent.actionMasked == MotionEvent.ACTION_UP
                                 || motionEvent.actionMasked == MotionEvent.ACTION_CANCEL)
                         && motionTriggered
                     ) {
                         if (motionEvent.actionMasked == MotionEvent.ACTION_CANCEL
+                            && !fromRelay
                             && ChenInputEventDispatcher.isRelayConfirmed()
                         ) {
                             Log.w("Art_Chen", "[HH] CANCEL(pilfer) -> keep PRESSED, wait relay UP")
-                            mHandler?.removeCallbacks(pilferFallbackRunnable)
-                            mHandler?.postDelayed(pilferFallbackRunnable, 600)
                         } else {
                             Log.w("Art_Chen", "[HH] UP action=${motionEvent.actionMasked} mIsInHome=$mIsInHome")
                             releaseGesture()
@@ -1033,14 +765,14 @@ object HomeHandleAnimatorHooker {
 
                     runCatching { ChenInputEventDispatcher.init(mContext!!, XposedRuntime.loader()) }
                     updateSettings()
-                    mContext?.let { registerGlassLiveSync(it) }
+                    mContext?.let { registerLiveSync(it) }
 
                     // MODIFIED: 只注册一次，避免多个 NavigationBarInflaterView 导致事件重复处理
                     if (!inputListenerRegistered) {
                         if (ChenInputEventDispatcher.isInited()) {
                             ChenInputEventDispatcher.registerInputEventListener(object : ChenInputEventListener {
-                                override fun onInputEvent(inputEvent: InputEvent) {
-                                    onInputEvent(inputEvent)
+                                override fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
+                                    onInputEvent(inputEvent, fromRelay)
                                 }
                             })
                             Log.w("Art_Chen", "ChenInputEventDispatcher registered!")
@@ -1095,22 +827,13 @@ object HomeHandleAnimatorHooker {
                     normalSettings = getSetting(EventType.NORMAL)
                     pressedSettings = getSetting(EventType.PRESSED)
                     onHomeSettings = getSetting(EventType.HOME)
-                    useGlass = mainPrefs.getBoolean("chen_home_handle_glass", false)
-                    glassApplied = false
 
                     // Run async
                     mHandler?.post {
-                        applyGlassStyle()
                         // MODIFIED: 按当前实际所处状态初始化，避免在桌面重建导航栏时仍用应用内参数
                         val initialType = if (mIsInHome) EventType.HOME else EventType.NORMAL
                         opacityHomeHandle(initialType)
                         animateHomeHandleXYToNormal(initialType)
-                        animateZoomTo(
-                            normalSettings.scaleX,
-                            normalSettings.scaleY,
-                            normalSettings.scaleAnimDuration
-                        )
-                        scheduleGlassRefresh()
                         scheduleReconcile(600)
                         // 启动后按当前应用/桌面状态应用沉浸留白
                         mHandler?.removeCallbacks(immersiveInsetPost)
@@ -1309,158 +1032,6 @@ object HomeHandleAnimatorHooker {
             result
         }
 
-        val navigationHandleClass =
-            Reflect.loadClass("com.android.systemui.navigationbar.gestural.NavigationHandle")
-        val setDarkIntensity = Reflect.findMethod(
-            navigationHandleClass, "setDarkIntensity",
-            parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
-        )
-        setDarkIntensity.intercept { chain ->
-            val result = chain.proceed()
-            // 系统已根据当前应用底色重算 mPaint 颜色。先记录该最新底色，再叠加用户色调，
-            // 保证进入 App / 回到桌面时明暗自适应同步更新，不会沿用旧色压暗。
-            captureSystemPaintBase()
-            applyGlassPaintTint()
-            result
-        }
-
-        // 柔光玻璃叠加层：顶部柔光 + 移动镜面高光 + 上下棱边 + 底部折射。
-        // Paint / RectF 复用避免每帧分配。
-        val glassRimPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassTopGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassBottomGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassSpecularPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassRefractionPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val glassRimRect = RectF()
-        val glassRefractionRect = RectF()
-        var glassCacheKey = 0L
-
-        val onDraw = Reflect.findMethod(navigationHandleClass, "onDraw", paramCount = 1)
-        onDraw.intercept { chain ->
-            val result = chain.proceed()
-            if (!useGlass) return@intercept result
-            val canvas = chain.args.getOrNull(0) as? Canvas ?: return@intercept result
-            runCatching {
-                val rect = Reflect.getObjectField(chain.thisObject, "mLastPillRect") as? RectF
-                    ?: return@runCatching
-                val radius = Reflect.getFloatField(chain.thisObject, "mLastPillRadius")
-                val w = rect.width()
-                val h = rect.height()
-                if (w <= 0f || h <= 0f) return@runCatching
-
-                val density = mHomeHandle.resources.displayMetrics.density
-                val stroke = (density * 1.1f).coerceAtLeast(1f)
-                val inset = stroke / 2f
-
-                // 跟手位移驱动高光横向移动，形成液态流动感
-                val movement = (mHomeHandle.translationX /
-                    followMaxVal.coerceAtLeast(1f)).coerceIn(-1f, 1f)
-                val specularX = rect.left + w * (0.5f + movement * 0.32f)
-
-                var key = 17L
-                key = key * 31 + (rect.left * 4).toLong()
-                key = key * 31 + (rect.top * 4).toLong()
-                key = key * 31 + (w * 4).toLong()
-                key = key * 31 + (h * 4).toLong()
-                key = key * 31 + glassTintColor.toLong()
-                key = key * 31 + (movement * 48).toInt()
-                if (glassCacheKey != key || glassDirty) {
-                    glassCacheKey = key
-                    glassDirty = false
-                    val tint = tintRgb()
-                    val edgeA = (glassEdgeStrength * 255 / 100).coerceIn(0, 255)
-                    val topRimA = (edgeA * (glassTopLight / 100f)).toInt().coerceIn(0, 255)
-                    val bottomRimA = (edgeA * (glassBottomDark / 100f)).toInt().coerceIn(0, 255)
-                    val specularA = (glassSheenStrength * 255 / 100).coerceIn(0, 255)
-
-                    // 顶部柔光：上沿白色高光向下快速衰减
-                    glassTopGlowPaint.shader = LinearGradient(
-                        rect.left, rect.top, rect.left, rect.top + h * 0.62f,
-                        intArrayOf(
-                            ((topRimA / 2) shl 24) or 0xFFFFFF,
-                            ((topRimA / 6) shl 24) or 0xFFFFFF,
-                            0x00FFFFFF,
-                        ),
-                        floatArrayOf(0f, 0.35f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    // 底部折射/压暗：下沿带色调的暗部，增强玻璃厚度感
-                    glassBottomGlowPaint.shader = LinearGradient(
-                        rect.left, rect.top + h * 0.45f, rect.left, rect.bottom,
-                        intArrayOf(
-                            0x00000000,
-                            ((bottomRimA / 8) shl 24) or tint,
-                            ((bottomRimA / 2) shl 24) or tint,
-                        ),
-                        floatArrayOf(0f, 0.65f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    // 移动镜面高光：液态反光核心
-                    val specRadius = (w * 0.42f).coerceAtLeast(h * 1.2f)
-                    glassSpecularPaint.shader = RadialGradient(
-                        specularX, rect.top + h * 0.28f, specRadius,
-                        intArrayOf(
-                            ((specularA / 2) shl 24) or 0xFFFFFF,
-                            ((specularA / 7) shl 24) or tint,
-                            0x00FFFFFF,
-                        ),
-                        floatArrayOf(0f, 0.45f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    // 棱边：上沿白、下沿深色，左右对称
-                    glassRimPaint.shader = LinearGradient(
-                        rect.left, rect.top, rect.left, rect.bottom,
-                        intArrayOf(
-                            (topRimA shl 24) or 0xFFFFFF,
-                            0x00FFFFFF,
-                            (bottomRimA shl 24) or tint,
-                        ),
-                        floatArrayOf(0f, 0.5f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                }
-
-                // 1) 顶部柔光填充
-                glassTopGlowPaint.style = Paint.Style.FILL
-                canvas.drawRoundRect(rect, radius, radius, glassTopGlowPaint)
-                // 2) 底部折射/压暗填充
-                glassBottomGlowPaint.style = Paint.Style.FILL
-                canvas.drawRoundRect(rect, radius, radius, glassBottomGlowPaint)
-                // 3) 移动镜面高光
-                glassSpecularPaint.style = Paint.Style.FILL
-                canvas.drawRoundRect(rect, radius, radius, glassSpecularPaint)
-                // 4) 外圈棱边
-                glassRimRect.set(
-                    rect.left + inset, rect.top + inset,
-                    rect.right - inset, rect.bottom - inset
-                )
-                glassRimPaint.style = Paint.Style.STROKE
-                glassRimPaint.strokeWidth = stroke
-                canvas.drawRoundRect(glassRimRect, radius, radius, glassRimPaint)
-                // 5) 底部折射亮线：模拟玻璃下沿的聚光
-                if (h > stroke * 4f) {
-                    glassRefractionRect.set(
-                        rect.left + w * 0.12f,
-                        rect.bottom - h * 0.16f,
-                        rect.right - w * 0.12f,
-                        rect.bottom - h * 0.10f
-                    )
-                    glassRefractionPaint.shader = LinearGradient(
-                        glassRefractionRect.left, glassRefractionRect.top,
-                        glassRefractionRect.right, glassRefractionRect.bottom,
-                        intArrayOf(0x00FFFFFF, 0xFFFFFFFF.toInt(), 0x00FFFFFF),
-                        floatArrayOf(0f, 0.5f, 1f),
-                        Shader.TileMode.CLAMP
-                    )
-                    glassRefractionPaint.style = Paint.Style.FILL
-                    glassRefractionPaint.alpha =
-                        (glassBottomDark * 255 / 100).coerceIn(0, 255) / 3
-                    canvas.drawRoundRect(glassRefractionRect, radius, radius, glassRefractionPaint)
-                }
-            }
-            result
-        }
-
         // MODIFIED: 沉浸态（全屏，如播放软件横屏全屏）自动隐藏小白条。
         //  原实现被旧开关 home_handle_wa_no_space_not_hide 门控，而新版设置界面未暴露该开关，
         //  实际上永远不可用，导致「全屏横屏播放视频时小白条不自动隐藏、需手动上滑」。
@@ -1503,7 +1074,6 @@ object HomeHandleAnimatorHooker {
                             } else if (!systemHandleHidden) {
                                 Log.w("Art_Chen", "[HH] immersive off -> show handle")
                                 opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
-                                scheduleGlassRefresh()
                                 scheduleReconcile(400)
                             }
                             // 全屏/退出全屏由系统自身的 updateViewLayout 触发重排，
@@ -1515,38 +1085,32 @@ object HomeHandleAnimatorHooker {
             }
         }
 
-        // MODIFIED: 同步 MIUI 的隐藏状态。
-        //  HyperOS4 起手势条的显示/隐藏由 com.android.systemui.navigationbar.HomeHandleVisibilityController
-        //  独立维护（沉浸态/锁屏等场景把手势条 view alpha 置 0，纯视图 alpha 即可隐藏）。
-        //  模块此前用它自己的透明度动画覆盖了该 alpha，导致全屏/沉浸场景小白条被重新显示（不自动隐藏）。
-        //  这里跟随系统状态：systemHandleHidden 既用于阻止模块覆盖隐藏，也用于点击交互判定。
-        //  lastSystemHideAlpha 记录 MIUI 最近一次写入的手势条 alpha，用于识别「隐藏→显示」跳变
-        //  （computeShouldHide 会先于 setViewAlphaImmediate 更新标志，故不能用标志本身判定跳变）。
-        var lastSystemHideAlpha = 1f
-
-        fun onSystemHandleAlpha(alpha: Float) {
-            val wasHidden = lastSystemHideAlpha == 0f
-            lastSystemHideAlpha = alpha
-            val hidden = alpha == 0f
-            if (hidden != systemHandleHidden) {
-                systemHandleHidden = hidden
-                Log.w("Art_Chen", "[HH] systemHandleHidden=$hidden")
-                // 注意：底部 inset 只取决于顶部应用与沉浸开关，与手势条隐藏状态无关，
-                //  这里不再重排导航栏，避免隐藏/显示动画期间引发额外的布局跳变。
-            }
-            // 系统由隐藏恢复显示：重新应用模块自定义透明度，
-            //  避免恢复后停留在系统 alpha(1.0)，直到下一次事件才同步（透明度跳变）
-            if (!hidden && wasHidden) {
-                runCatching {
-                    if (!isHidden) {
-                        opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
-                        // 与控制中心隐藏再显示的恢复路径保持一致：
-                        //  系统重新显示小白条时同步刷新玻璃背景与状态，避免压暗/模糊残留。
-                        scheduleGlassRefresh()
-                        scheduleReconcile(400)
+        // MODIFIED: OS4 的 NavigationHandle 自身没有任何模糊绘制路径，透明度只能由 View alpha 表达。
+        //  系统会在 reEvaluate / updateHomeHandleTransparent 中反复把 alpha 写回 1.0，
+        //  这里挂到 alpha 的唯一写入口 NavigationHandle.setAlpha：
+        //  系统写入值 × 模块透明度系数，既保留系统的隐藏(0)/显示过渡，又不覆盖模块透明度。
+        val navHandleCls = Reflect.loadClassOrNull(
+            "com.android.systemui.navigationbar.gestural.NavigationHandle"
+        )
+        if (navHandleCls == null) {
+            Log.w("Art_Chen", "[HH] NavigationHandle not found, transparency hook skipped")
+        } else {
+            runCatching {
+                val setAlpha = Reflect.findMethod(
+                    navHandleCls, "setAlpha",
+                    parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
+                )
+                setAlpha.intercept { chain ->
+                    val value = chain.args[0] as Float
+                    if (internalAlphaWrite) return@intercept chain.proceed()
+                    if (value <= 0f) {
+                        systemHandleHidden = true
+                    } else if (value >= 1f) {
+                        systemHandleHidden = false
                     }
-                }.onFailure { Log.w("Art_Chen", "[HH] restore opacity after unhide failed: $it") }
-            }
+                    chain.proceed(arrayOf<Any?>(value * moduleAlpha))
+                }
+            }.onFailure { Log.w("Art_Chen", "[HH] hook NavigationHandle.setAlpha failed: $it") }
         }
 
         val visCtrlCls = Reflect.loadClassOrNull(
@@ -1563,28 +1127,19 @@ object HomeHandleAnimatorHooker {
                     val hidden = (result as? Boolean) ?: false
                     val wasHidden = systemHandleHidden
                     systemHandleHidden = hidden
-                    // 注意：底部 inset 与隐藏状态无关，不再在此触发导航栏重排，避免过渡期抖动
-                    // 系统解除隐藏但未走 setViewAlphaImmediate（updateHomeHandleTransparent
-                    // 使用 Folme 动画路径）时，主动恢复模块透明度，避免“应显示却一直不可见”。
+                    // 系统解除隐藏时重放当前状态，恢复缩放/位移参数
                     if (wasHidden && !hidden) {
                         runCatching {
                             if (!isHidden) {
                                 opacityHomeHandle(if (mIsInHome) EventType.HOME else EventType.NORMAL)
-                                scheduleGlassRefresh()
+                                animateHomeHandleXYToNormal(
+                                    if (mIsInHome) EventType.HOME else EventType.NORMAL
+                                )
                             }
                         }.onFailure {
                             Log.w("Art_Chen", "[HH] restore after computeShouldHide failed: $it")
                         }
                     }
-                    result
-                }
-                val setViewAlpha = Reflect.findMethod(
-                    visCtrlCls, "setViewAlphaImmediate",
-                    parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
-                )
-                setViewAlpha.intercept { chain ->
-                    val result = chain.proceed()
-                    onSystemHandleAlpha(chain.args[0] as Float)
                     result
                 }
                 hideStateSynced = true
