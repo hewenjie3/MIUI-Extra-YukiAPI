@@ -50,7 +50,7 @@ android {
         applicationId = "moe.chenxy.miuiextra"
         minSdk = 31
         targetSdk = 35
-        versionCode = 21
+        versionCode = getVersionCode()
         versionName = "2.7.2-V-HyperOS4"
     }
 

@@ -33,10 +33,6 @@ import kotlin.math.abs
 
 
 object HomeHandleAnimatorHooker {
-    /** 沉浸模式下仍保留系统底部占位的应用白名单（逗号分隔，默认微信/抖音） */
-    private const val LIFT_APPS_KEY = "chen_home_handle_lift_apps"
-    private const val DEFAULT_LIFT_APPS = "com.tencent.mm,com.ss.android.ugc.aweme"
-
     /** libxposed 远程配置只读视图，框架实时同步 App 侧写入 */
     private class Prefs(private val group: String) {
         private val sp get() = XposedRuntime.remotePreferences(group)
@@ -149,38 +145,6 @@ object HomeHandleAnimatorHooker {
             )
         }
 
-        /**
-         * 解析占位白名单配置（逗号分隔的包名）。
-         */
-        fun parseLiftApps(raw: String?): Set<String> =
-            raw?.split(',')
-                ?.map { it.trim() }
-                ?.filter { it.isNotEmpty() }
-                ?.toSet()
-                ?: emptySet()
-
-        /** 沉浸模式下保留系统底部占位的应用白名单（默认微信/抖音） */
-        var liftApps: Set<String> =
-            parseLiftApps(mainPrefs.getString(LIFT_APPS_KEY, DEFAULT_LIFT_APPS))
-
-        /** 当前顶部应用包名（由顶部 Activity 监听维护），用于匹配占位白名单 */
-        var currentTopPackage: String? = null
-
-        /**
-         * 读取当前顶部应用包名。
-         * 优先同步读取 MIUI 顶部 Activity 观察器的内存字段（纯反射读字段，无 Binder 开销），
-         * 保证应用第一帧布局时就能拿到正确包名，避免先按沉浸布局、下一帧再跳占位的二次变化。
-         */
-        fun resolveTopPackage(): String? {
-            topActivityObserver?.let { observer ->
-                val latest = queryTopActivity(observer)?.packageName
-                if (latest != null && latest != currentTopPackage) {
-                    currentTopPackage = latest
-                }
-            }
-            return currentTopPackage
-        }
-
         /** 请求导航栏重新布局，重新计算窗口高度与底部 inset。 */
         fun requestNavBarReposition() {
             navigationBarInstance?.let { bar ->
@@ -260,16 +224,7 @@ object HomeHandleAnimatorHooker {
                             changed.any { it.key == "home_handle_setting_duration_scale_$state" }
                         previewDemoXy = !firstSnapshot &&
                             changed.any { it.key == "home_handle_setting_duration_xy_$state" }
-                        // 占位白名单 / 沉浸开关变化后实时更新，无需重启 SystemUI
-                        map[LIFT_APPS_KEY]?.let { raw ->
-                            if (raw.startsWith("s:")) {
-                                liftApps = parseLiftApps(raw.substring(2))
-                            }
-                        }
-                        if (map.containsKey("chen_home_handle_no_space")) {
-                            mHandler?.removeCallbacks(immersiveInsetPost)
-                            mHandler?.post(immersiveInsetPost)
-                        }
+                        // 沉浸开关 / 占位白名单已下沉到 system_server 逐窗口处理，此处无需再刷新
                         // 动画参数实时预览：设置页修改缩放/偏移/时长后立即按当前状态重放
                         if (map.keys.any {
                                 it.startsWith("home_handle_setting_") ||
@@ -923,28 +878,9 @@ object HomeHandleAnimatorHooker {
                         inset = Reflect.callMethod(insetsProviderOverride, "getInsetsSize") as Insets
                     }
 
-                    val noSpace = mainPrefs.getBoolean("chen_home_handle_no_space", false)
-                    if (noSpace && orientationFor == 0) {
-                        // MODIFIED: 白名单应用与桌面都不改动 inset，始终保持系统原始占位。
-                        //  导航栏对外只有一份全局 inset，不是按应用分发；勾选应用与桌面若取不同值，
-                        //  上滑回桌面（顶部包名提前切到 com.miui.home）又取消手势时 inset 会 60→0→60
-                        //  反复变化，正在画面里的应用被强制重排，表现为小白条占位抖动；
-                        //  从桌面进入应用时首帧也可能先按桌面值布局、下一帧再跳占位。
-                        //  勾选应用与桌面取相同值（系统原始值）即可从根源消除这两类抖动，
-                        //  只有未勾选的沉浸应用才下发 0。
-                        val topPackage = resolveTopPackage()
-                        val keepPlaceholder = topPackage == null ||
-                            topPackage == "com.miui.home" ||
-                            liftApps.contains(topPackage)
-                        if (!keepPlaceholder) {
-                            inset = if (isAboveU) {
-                                Insets.of(inset.left, inset.top, inset.right, 0)
-                            } else {
-                                // pre-U：底部占位由 top 字段表达
-                                Insets.of(inset.left, lp.height, inset.right, 0)
-                            }
-                        }
-                    } else if (isTurboMode) {
+                    // 逐应用沉浸已下沉到 system_server 的 WindowState#getInsetsState，
+                    // 这里不再改写全局 navigationBars inset，避免任何全局重排导致占位抖动。
+                    if (isTurboMode) {
                         inset = if (isAboveU) {
                             Insets.of(inset.left, inset.top, inset.right, origBarHeight)
                         } else {
@@ -1002,7 +938,6 @@ object HomeHandleAnimatorHooker {
                 if (topActivityObserver == null) topActivityObserver = instance
 
                 val currentTopActivity = queryTopActivity(instance) ?: return@intercept result
-                currentTopPackage = currentTopActivity.packageName
 
                 val mInSmallWindow = Reflect.getBooleanField(instance, "mInSmallWindow")
 

@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
+import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -14,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 
@@ -93,6 +95,9 @@ private fun loadLaunchableApps(context: Context): List<AppEntry> {
 fun LiftAppPickerScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE) }
+    val scope = rememberCoroutineScope()
+    // 图标异步加载 + 内存缓存，避免列表滚动时在主线程解码图标造成掉帧
+    val iconCache = remember { LruCache<String, Bitmap>(64) }
     var selected by remember { mutableStateOf(loadSelected(prefs)) }
     var query by remember { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
@@ -106,11 +111,13 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
     fun toggle(pkg: String) {
         val next = if (pkg in selected) selected - pkg else selected + pkg
         selected = next
-        saveSelected(context, next)
+        // 落盘与广播放在 IO，避免 checkbox 点击时主线程同步写文件卡顿
+        scope.launch { withContext(Dispatchers.IO) { saveSelected(context, next) } }
     }
 
-    val filtered = remember(apps, query) {
-        if (query.isBlank()) {
+    // 已勾选应用置顶，其余按名称排序
+    val filtered = remember(apps, query, selected) {
+        val base = if (query.isBlank()) {
             apps
         } else {
             apps.filter {
@@ -118,6 +125,10 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
                     it.packageName.contains(query, ignoreCase = true)
             }
         }
+        base.sortedWith(
+            compareByDescending<AppEntry> { it.packageName in selected }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+        )
     }
 
     Scaffold(
@@ -139,7 +150,6 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
             modifier = Modifier
                 .padding(inner)
                 .fillMaxSize()
-                .statusBarsPadding()
                 .navigationBarsPadding(),
         ) {
             OutlinedTextField(
@@ -183,6 +193,7 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
                                 context = context,
                                 entry = entry,
                                 checked = entry.packageName in selected,
+                                iconCache = iconCache,
                                 onToggle = { toggle(entry.packageName) },
                             )
                             HorizontalDivider()
@@ -199,12 +210,22 @@ private fun AppRow(
     context: Context,
     entry: AppEntry,
     checked: Boolean,
+    iconCache: LruCache<String, Bitmap>,
     onToggle: () -> Unit,
 ) {
-    val icon: Bitmap? = remember(entry.packageName) {
-        runCatching {
-            context.packageManager.getApplicationIcon(entry.packageName).toBitmap(96, 96)
-        }.getOrNull()
+    var icon by remember(entry.packageName) { mutableStateOf(iconCache.get(entry.packageName)) }
+    LaunchedEffect(entry.packageName) {
+        if (icon == null) {
+            val loaded = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.packageManager.getApplicationIcon(entry.packageName).toBitmap(96, 96)
+                }.getOrNull()
+            }
+            if (loaded != null) {
+                iconCache.put(entry.packageName, loaded)
+                icon = loaded
+            }
+        }
     }
     Row(
         modifier = Modifier
@@ -213,9 +234,10 @@ private fun AppRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (icon != null) {
+        val bitmap = icon
+        if (bitmap != null) {
             Image(
-                bitmap = icon.asImageBitmap(),
+                bitmap = bitmap.asImageBitmap(),
                 contentDescription = null,
                 modifier = Modifier.size(40.dp),
             )

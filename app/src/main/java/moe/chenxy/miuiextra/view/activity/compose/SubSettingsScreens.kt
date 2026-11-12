@@ -573,16 +573,6 @@ private fun StateCard(
                     allowNegative = f.signed,
                     modifier = Modifier.weight(1f),
                 )
-                if (f.signed) {
-                    // 手机数字键盘普遍没有负号，提供 ± 快捷切换保证负值可输入
-                    TextButton(onClick = {
-                        val current = state.value.toIntOrNull() ?: 0
-                        val toggled = if (current == 0) -1 else -current
-                        val clamped = toggled.coerceIn(f.min, f.max)
-                        state.value = clamped.toString()
-                        onPersist(f.key, clamped)
-                    }) { Text("±") }
-                }
             }
         }
     }
