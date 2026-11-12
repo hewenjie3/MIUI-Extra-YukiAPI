@@ -24,10 +24,11 @@ object ThemeManagerEnhanceHooker {
 
     private const val TAG = "Art_Chen"
 
-    private fun prefs() = XposedRuntime.remotePreferences("chen_main_settings")
-
     fun onHook() {
-        if (prefs()?.getBoolean("theme_compatible_enabled", false) != true) return
+        // 远程配置未下发时按出厂默认（开启）安装，避免重装后首次开机不生效
+        val themeCompat =
+            XposedRuntime.prefBoolean("chen_main_settings", "theme_compatible_enabled", false)
+        if (!themeCompat) return
 
         hookDrmService()
         hookOnlineResourceBought()

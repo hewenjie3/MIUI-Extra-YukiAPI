@@ -41,13 +41,14 @@ import kotlin.math.roundToInt
 object HomeHandleAnimatorHooker {
     /** libxposed 远程配置只读视图，框架实时同步 App 侧写入 */
     private class Prefs(private val group: String) {
-        private val sp get() = XposedRuntime.remotePreferences(group)
+        fun getBoolean(key: String, def: Boolean): Boolean =
+            XposedRuntime.prefBoolean(group, key, def)
 
-        fun getBoolean(key: String, def: Boolean): Boolean = sp?.getBoolean(key, def) ?: def
+        fun getInt(key: String, def: Int): Int =
+            XposedRuntime.prefInt(group, key, def)
 
-        fun getInt(key: String, def: Int): Int = sp?.getInt(key, def) ?: def
-
-        fun getString(key: String, def: String): String = sp?.getString(key, def) ?: def
+        fun getString(key: String, def: String): String =
+            XposedRuntime.prefString(group, key, def)
     }
 
     private val mainPrefs = Prefs("chen_main_settings")

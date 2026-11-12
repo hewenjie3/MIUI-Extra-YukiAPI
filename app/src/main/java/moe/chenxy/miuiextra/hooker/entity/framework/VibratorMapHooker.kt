@@ -372,19 +372,23 @@ object VibratorMapHooker {
         prefs: android.content.SharedPreferences?,
         key: String,
         def: Boolean,
-    ): Boolean = prefs?.getBoolean(key, def) ?: def
+    ): Boolean = XposedRuntime.prefBoolean(prefs, key, def)
 
     private fun getInt(
         prefs: android.content.SharedPreferences?,
         key: String,
         def: Int,
-    ): Int = prefs?.getInt(key, def) ?: def
+    ): Int = XposedRuntime.prefInt(prefs, key, def)
 
     private fun getString(
         prefs: android.content.SharedPreferences?,
         key: String,
         def: String?,
-    ): String? = prefs?.getString(key, def) ?: def
+    ): String? = if (def == null) {
+        prefs?.getString(key, null)
+    } else {
+        XposedRuntime.prefString(prefs, key, def)
+    }
 
     private fun getStringSet(
         prefs: android.content.SharedPreferences?,

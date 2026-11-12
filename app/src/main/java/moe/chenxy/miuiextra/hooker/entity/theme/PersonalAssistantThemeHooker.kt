@@ -20,8 +20,9 @@ object PersonalAssistantThemeHooker {
     private const val TAG = "Art_Chen"
 
     fun onHook() {
-        val prefs = XposedRuntime.remotePreferences("chen_main_settings")
-        if (prefs?.getBoolean("theme_compatible_enabled", false) != true) return
+        val themeCompat =
+            XposedRuntime.prefBoolean("chen_main_settings", "theme_compatible_enabled", false)
+        if (!themeCompat) return
 
         ThemeDrmBypass.install()
 

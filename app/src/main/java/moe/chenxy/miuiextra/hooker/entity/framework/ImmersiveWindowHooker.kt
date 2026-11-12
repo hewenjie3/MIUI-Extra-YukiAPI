@@ -171,10 +171,9 @@ object ImmersiveWindowHooker {
         if (now < nextConfigRetryAt) return false
         nextConfigRetryAt = now + 1000L
         return runCatching {
-            val sp = XposedRuntime.remotePreferences(PREFS_GROUP) ?: return@runCatching false
-            immersiveEnabled = sp.getBoolean(KEY_NO_SPACE, false)
+            immersiveEnabled = XposedRuntime.prefBoolean(PREFS_GROUP, KEY_NO_SPACE, false)
             keepPackages = parseKeepPackages(
-                sp.getString(KEY_LIFT_APPS, DEFAULT_LIFT_APPS) ?: DEFAULT_LIFT_APPS
+                XposedRuntime.prefString(PREFS_GROUP, KEY_LIFT_APPS, DEFAULT_LIFT_APPS)
             )
             configLoaded = true
             true

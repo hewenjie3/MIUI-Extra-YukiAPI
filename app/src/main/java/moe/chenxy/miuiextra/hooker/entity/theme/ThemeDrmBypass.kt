@@ -34,8 +34,7 @@ object ThemeDrmBypass {
      * 定时校验后被还原）。常驻 hook + 调用时判断可彻底规避该时序问题。
      */
     fun isEnabled(): Boolean = runCatching {
-        XposedRuntime.remotePreferences("chen_main_settings")
-            ?.getBoolean("theme_compatible_enabled", false) ?: false
+        XposedRuntime.prefBoolean("chen_main_settings", "theme_compatible_enabled", false)
     }.getOrDefault(false)
 
     /** DRM_SUCCESS 枚举常量（反射获取，避免编译期依赖 framework） */

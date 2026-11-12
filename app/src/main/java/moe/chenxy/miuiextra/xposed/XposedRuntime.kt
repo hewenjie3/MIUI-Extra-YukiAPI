@@ -3,6 +3,7 @@ package moe.chenxy.miuiextra.xposed
 import android.content.SharedPreferences
 import android.util.Log
 import io.github.libxposed.api.XposedModule
+import moe.chenxy.miuiextra.utils.DefaultSettings
 
 /**
  * libxposed API 102 运行时上下文。
@@ -42,6 +43,36 @@ object XposedRuntime {
     /** 读取模块 App 侧同步到框架的远程 SharedPreferences（hook 进程内只读） */
     fun remotePreferences(group: String): SharedPreferences? =
         runCatching { module().getRemotePreferences(group) }.getOrNull()
+
+    /**
+     * 读配置：远程配置缺少该键时回落到与 App 种子默认值同源的出厂值
+     * （重装后远程配置为空时，开机即按默认配置生效）。
+     *
+     * `SharedPreferences#getXxx(key, def)` 本身在缺键时返回 def，无需 contains。
+     */
+    fun prefBoolean(group: String, key: String, def: Boolean): Boolean =
+        prefBoolean(remotePreferences(group), key, def)
+
+    fun prefInt(group: String, key: String, def: Int): Int =
+        prefInt(remotePreferences(group), key, def)
+
+    fun prefString(group: String, key: String, def: String): String =
+        prefString(remotePreferences(group), key, def)
+
+    fun prefBoolean(prefs: SharedPreferences?, key: String, def: Boolean): Boolean {
+        val fallback = DefaultSettings.defaultBoolean(key, def)
+        return prefs?.getBoolean(key, fallback) ?: fallback
+    }
+
+    fun prefInt(prefs: SharedPreferences?, key: String, def: Int): Int {
+        val fallback = DefaultSettings.defaultInt(key, def)
+        return prefs?.getInt(key, fallback) ?: fallback
+    }
+
+    fun prefString(prefs: SharedPreferences?, key: String, def: String): String {
+        val fallback = DefaultSettings.defaultString(key, def)
+        return prefs?.getString(key, fallback) ?: fallback
+    }
 
     /** 面向目标进程的类加载器；未设置时回退到模块自身的 ClassLoader */
     fun loader(): ClassLoader =

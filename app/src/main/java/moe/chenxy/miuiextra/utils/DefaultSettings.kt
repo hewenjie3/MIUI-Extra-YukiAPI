@@ -44,7 +44,7 @@ object DefaultSettings {
         // 按下状态
         "home_handle_setting_transdegree_pressed" to 30,
         "home_handle_setting_scalex_pressed" to 60,
-        "home_handle_setting_scaley_pressed" to 100,
+        "home_handle_setting_scaley_pressed" to 150,
         "home_handle_setting_offsetx_pressed" to 0,
         "home_handle_setting_offsety_pressed" to 0,
         "home_handle_setting_duration_alpha_pressed" to 600,
@@ -89,6 +89,22 @@ object DefaultSettings {
     private val VIBRATOR_EFFECT_DEFAULTS: Map<String, Any> = linkedMapOf(
         "enable_vibrator_effect_remap" to true,
     )
+
+    /**
+     * hook 侧兜底取值：远程配置尚未下发（如重装后首次开机、注入进程先于 App 启动）时，
+     * 使用与种子默认值同源的出厂值，保证开机即按默认配置生效，无需重启 SystemUI。
+     */
+    private fun defaultOf(key: String): Any? =
+        MAIN_DEFAULTS[key] ?: VIBRATOR_DEFAULTS[key] ?: VIBRATOR_EFFECT_DEFAULTS[key]
+
+    fun defaultBoolean(key: String, def: Boolean): Boolean =
+        defaultOf(key) as? Boolean ?: def
+
+    fun defaultInt(key: String, def: Int): Int =
+        defaultOf(key) as? Int ?: def
+
+    fun defaultString(key: String, def: String): String =
+        defaultOf(key) as? String ?: def
 
     /** 仅全新安装（主配置为空）时写入默认值，避免影响已有用户的震动等配置。 */
     fun seedIfNeeded(context: Context) {

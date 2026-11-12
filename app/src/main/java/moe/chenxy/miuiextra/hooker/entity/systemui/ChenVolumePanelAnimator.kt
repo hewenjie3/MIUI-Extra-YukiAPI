@@ -212,10 +212,10 @@ object ChenVolumePanelAnimator {
 
     private fun loadPrefs() {
         runCatching {
-            val prefs = XposedRuntime.remotePreferences(PREFS_NAME)
-            animOn = prefs?.getBoolean(KEY_ENABLE, false) ?: false
-            effectMode = prefs?.getString(KEY_EFFECT, "0")?.toIntOrNull() ?: SHIFT_ONLY
-            stepHapticOn = prefs?.getBoolean(KEY_STEP_HAPTIC, false) ?: false
+            animOn = XposedRuntime.prefBoolean(PREFS_NAME, KEY_ENABLE, false)
+            effectMode = XposedRuntime.prefString(PREFS_NAME, KEY_EFFECT, "0").toIntOrNull()
+                ?: SHIFT_ONLY
+            stepHapticOn = XposedRuntime.prefBoolean(PREFS_NAME, KEY_STEP_HAPTIC, false)
         }.onFailure { Log.w(TAG, "[VolumeAnim] load prefs failed", it) }
     }
 

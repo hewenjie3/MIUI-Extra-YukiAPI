@@ -99,7 +99,6 @@ object PermissionCountdownRemover {
      * XSharedPreferences 那样重新解析文件。
      */
     private fun isEnabled(): Boolean = runCatching {
-        XposedRuntime.remotePreferences("chen_main_settings")
-            ?.getBoolean(PREF_SKIP_COUNTDOWN, true) ?: true
+        XposedRuntime.prefBoolean("chen_main_settings", PREF_SKIP_COUNTDOWN, true)
     }.getOrDefault(true)
 }
