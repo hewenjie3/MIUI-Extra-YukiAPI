@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.chenxy.miuiextra.utils.ChenUtils
+import moe.chenxy.miuiextra.utils.GlassSettings
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import kotlin.math.roundToInt
 
@@ -575,5 +576,80 @@ private fun StateCard(
                 )
             }
         }
+    }
+}
+
+/**
+ * 液态玻璃参数页：拖动即时预览，松手写入并广播到 SystemUI。
+ */
+@Composable
+fun HomeHandleGlassScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val prefs = context.prefs(PREFS_MAIN)
+
+    fun put(key: String, value: Int) {
+        prefs.put(key, value)
+        PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+    }
+
+    val values = remember {
+        GlassSettings.params.associateWith { p -> mutableStateOf(prefs.getInt(p.prefKey, p.def)) }
+    }
+
+    fun resetDefaults() {
+        GlassSettings.params.forEach { p ->
+            prefs.put(p.prefKey, p.def)
+            values[p]?.value = p.def
+        }
+        PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+    }
+
+    SubScaffold("液态玻璃参数", onBack) {
+        SectionCard("玻璃光学") {
+            GlassSettings.params.filter { it.slot >= 0 }.forEach { p ->
+                val state = values.getValue(p)
+                GlassSlider(
+                    param = p,
+                    value = state.value,
+                    onValueChange = { state.value = it },
+                    onCommit = { put(p.prefKey, state.value) },
+                )
+            }
+        }
+        SectionCard("背景采样") {
+            GlassSettings.params.filter { it.slot < 0 }.forEach { p ->
+                val state = values.getValue(p)
+                GlassSlider(
+                    param = p,
+                    value = state.value,
+                    onValueChange = { state.value = it },
+                    onCommit = { put(p.prefKey, state.value) },
+                )
+            }
+        }
+        OutlinedButton(onClick = ::resetDefaults, modifier = Modifier.fillMaxWidth()) {
+            Text("恢复默认参数")
+        }
+    }
+}
+
+@Composable
+private fun GlassSlider(
+    param: GlassSettings.Param,
+    value: Int,
+    onValueChange: (Int) -> Unit,
+    onCommit: () -> Unit,
+) {
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(param.label, Modifier.weight(1f))
+            Text("$value", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
+        }
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onValueChange(it.roundToInt()) },
+            onValueChangeFinished = onCommit,
+            valueRange = param.min.toFloat()..param.max.toFloat(),
+        )
     }
 }

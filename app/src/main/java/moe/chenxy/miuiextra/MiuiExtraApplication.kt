@@ -1,6 +1,7 @@
 package moe.chenxy.miuiextra
 
 import android.app.Application
+import moe.chenxy.miuiextra.utils.DefaultSettings
 import moe.chenxy.miuiextra.utils.RemotePrefsSync
 
 /**
@@ -13,6 +14,7 @@ class MiuiExtraApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        DefaultSettings.seedIfNeeded(this)
         RemotePrefsSync.init(this)
     }
 }

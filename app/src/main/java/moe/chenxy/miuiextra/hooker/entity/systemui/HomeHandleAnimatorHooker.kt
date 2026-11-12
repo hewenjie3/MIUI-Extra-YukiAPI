@@ -8,7 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Insets
+import android.graphics.Outline
+import android.graphics.Paint
 import android.graphics.Point
+import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -16,6 +19,7 @@ import android.util.Log
 import android.view.InputEvent
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
@@ -29,7 +33,9 @@ import moe.chenxy.miuiextra.xposed.XposedRuntime
 import moe.chenxy.miuiextra.xposed.intercept
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import moe.chenxy.miuiextra.utils.ChenUtils
+import moe.chenxy.miuiextra.utils.GlassSettings
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 
 object HomeHandleAnimatorHooker {
@@ -45,6 +51,39 @@ object HomeHandleAnimatorHooker {
     }
 
     private val mainPrefs = Prefs("chen_main_settings")
+
+    /** 玻璃开启时药丸保留的底色透明度，0 表示完全交给原生材质 */
+    private const val GLASS_TINT_ALPHA = 0
+
+    /** 系统 notification_glass_params_normal（42 项），所有可调参数都以它为基准。 */
+    private val GLASS_BASELINE = floatArrayOf(
+        0.67f, 0.16f, 0.09f, 0f, 0.24f, 1.4f, -0.02f, 0.3f, 0.6f, 1f,
+        0.03f, 1f, 1f, 1f, 0.1f, 0.2f, 0.3f, 1f, 1f, 72f, 3.8f, 80f, 800f,
+        1.2f, 1f, -0.4f, 0.6f, -0.8f, 1.4f, 0.7f, 0.8f, 1.15f, 4f, 2f,
+        0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f,
+    )
+
+    private fun softGlassBlur(radius: Int, percent: Int): Int =
+        if (percent == 100 || radius == 0) radius
+        else (radius * percent.coerceIn(0, 200) / 100f).roundToInt().coerceIn(0, 500)
+
+    private fun softGlassScale(percent: Int): Float =
+        if (percent == 100) 1f else (percent.coerceIn(0, 200) / 100f).coerceIn(0f, 1f)
+
+    /** 按设置页参数（百分比调整）在系统玻璃参数上生成最终 42 项材质。 */
+    private fun buildGlassParams(read: (String, Int) -> Int): FloatArray {
+        val out = GLASS_BASELINE.copyOf()
+        GlassSettings.params.forEach { param ->
+            if (param.slot < 0) return@forEach
+            val delta = read(param.prefKey, param.def)
+            if (delta == 0) return@forEach
+            val applied = if (param.invert) -delta else delta
+            val base = GLASS_BASELINE[param.slot]
+            out[param.slot] = (if (base == 0f) applied / 100f else base * (1f + applied / 100f))
+                .coerceIn(param.boundMin, param.boundMax)
+        }
+        return out
+    }
 
     @Volatile
     var mIsInHome = false
@@ -99,6 +138,10 @@ object HomeHandleAnimatorHooker {
         // 是否成功同步到系统的隐藏状态（HomeHandleVisibilityController hook 是否可用）。
         // false 时点击守卫回退到 alpha==0 判据，避免在其它 ROM 上把系统隐藏的小白条重新显示。
         var hideStateSynced = false
+        // 液态玻璃：当前是否已应用、当前是否可应用、开启前的药丸透明度
+        var glassApplied = false
+        var glassEligible = true
+        var savedPaintAlpha = -1
         var disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
         // 「跟手」开关与跟手行程（像素），替代原先被夹在 ±36px 内、几乎无效的移动逻辑
         var followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
@@ -120,6 +163,8 @@ object HomeHandleAnimatorHooker {
         var previewDemoXy = false
         // 上一次广播的动画参数快照，用于识别「只改了时长」的场景
         val lastPreviewValues = HashMap<String, String>(32)
+        // 上一次广播的液态玻璃参数快照，用于识别真正变化并触发材质重建
+        val lastGlassValues = HashMap<String, String>(32)
         // 最近一次 setWindowState 回调的 NavigationBar 实例，用于纠偏时重新读取沉浸标志
         var navigationBarInstance: Any? = null
         // 输入监听/解锁广播只注册一次：导航栏可能构造多个 NavigationBarInflaterView，
@@ -198,6 +243,148 @@ object HomeHandleAnimatorHooker {
             mHandler?.post(immersiveInsetPost)
         }
 
+        // ===== 液态玻璃（OS4 原生 MiGlass 材质 + HyperChanger 预设参数） =====
+        fun callGlassMethod(view: View, name: String, vararg args: Any?): Boolean =
+            runCatching { Reflect.callMethod(view, name, *args); true }.getOrDefault(false)
+
+        /**
+         * 覆盖窗必须显式开启窗口级背景采样，玻璃材质才能折射窗口后的画面；
+         * 被系统拒绝时补写 ViewRootImpl 白名单（与 HyperChanger Portal 玻璃一致）。
+         */
+        fun enablePassWindowBlur(view: View): Boolean {
+            val enabled = runCatching {
+                Reflect.callMethod(view, "setPassWindowBlurEnabled", true) != false
+            }.getOrDefault(false)
+            if (enabled) return true
+            return runCatching {
+                val root = Reflect.callMethod(view, "getViewRootImpl")
+                if (root != null) {
+                    val field = Reflect.findField(root.javaClass, "mPassWindowBlurFilterData")
+                    val previous = field.get(root) as? String
+                    val pkg = view.context.packageName
+                    if (previous != null && !previous.contains(pkg)) field.set(root, "$previous,$pkg")
+                }
+                Reflect.callMethod(view, "setPassWindowBlurEnabled", true) != false
+            }.getOrDefault(false)
+        }
+
+        /** 玻璃轮廓直接取 NavigationHandle 当前药丸几何，按压/脉冲动画时同步更新。 */
+        val glassOutlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: Outline) {
+                runCatching {
+                    val rect = Reflect.callMethod(view, "getPillRect") as RectF
+                    val radius = (Reflect.callMethod(view, "getPillRadius") as? Float) ?: 0f
+                    if (rect.width() > 0f && rect.height() > 0f) {
+                        outline.setRoundRect(
+                            rect.left.toInt(), rect.top.toInt(),
+                            rect.right.toInt(), rect.bottom.toInt(), radius
+                        )
+                    } else {
+                        outline.setEmpty()
+                    }
+                }.onFailure { outline.setEmpty() }
+            }
+        }
+
+        /** 导航栏窗口高度变化（跟手/偏移/旋转）后重新生成玻璃轮廓与 SDF 尺寸。 */
+        val glassLayoutListener = View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+            if (glassApplied) {
+                if (view.width > 0 && view.height > 0) {
+                    runCatching {
+                        Reflect.callMethod(
+                            view, "setMiGlassSdfMaxSize",
+                            view.width.toFloat(), view.height.toFloat()
+                        )
+                    }
+                }
+                view.invalidateOutline()
+            }
+        }
+
+        fun clearHomeHandleGlass(view: View) {
+            callGlassMethod(view, "setMiGlass", FloatArray(GLASS_BASELINE.size))
+            callGlassMethod(view, "setMiViewMaterialType", 0)
+            callGlassMethod(view, "setMiViewBlurMode", 0)
+            callGlassMethod(view, "setMiBackgroundBlurMode", 0)
+            callGlassMethod(view, "setMiBackgroundBlurRadius", 0)
+            callGlassMethod(view, "setMiBackgroundBlurScaleRatio", 1f)
+            callGlassMethod(view, "clearMiBackgroundBlendColor")
+            callGlassMethod(view, "setMiBackgroundBlurEnhanceFlag", 0, 8192)
+            callGlassMethod(view, "setPassWindowBlurEnabled", false)
+            view.outlineProvider = ViewOutlineProvider.BACKGROUND
+            view.clipToOutline = false
+            view.removeOnLayoutChangeListener(glassLayoutListener)
+            if (savedPaintAlpha >= 0) {
+                (Reflect.getObjectField(view, "mPaint") as? Paint)?.alpha = savedPaintAlpha
+                savedPaintAlpha = -1
+            }
+            glassApplied = false
+            view.invalidateOutline()
+            view.invalidate()
+        }
+
+        fun applyHomeHandleGlass(force: Boolean = false) {
+            if (!homeHandleReady || !glassEligible) return
+            val want = mainPrefs.getBoolean(GlassSettings.KEY_ENABLED, false)
+            if (!force && want == glassApplied) return
+            val view = mHomeHandle
+            if (!want) {
+                if (glassApplied) clearHomeHandleGlass(view)
+                return
+            }
+            val paint = runCatching { Reflect.getObjectField(view, "mPaint") as? Paint }.getOrNull()
+            val params = buildGlassParams { key, def -> mainPrefs.getInt(key, def) }
+            val refractionBlur = mainPrefs.getInt(GlassSettings.PREFIX + "refraction_blur", 0)
+            val bgBlur = mainPrefs.getInt(GlassSettings.PREFIX + "background_blur", 60)
+            val bgScale = mainPrefs.getInt(GlassSettings.PREFIX + "background_scale", 32)
+            val bgOpacity = mainPrefs.getInt(GlassSettings.PREFIX + "background_opacity", 53)
+            // 先用药丸轮廓限定材质范围，再开启背景采样/模糊与玻璃材质
+            if (!glassApplied) {
+                view.outlineProvider = glassOutlineProvider
+                view.clipToOutline = true
+                view.addOnLayoutChangeListener(glassLayoutListener)
+            }
+            enablePassWindowBlur(view)
+
+            var ok = callGlassMethod(view, "setMiBackgroundBlurMode", 1)
+            ok = callGlassMethod(view, "setMiBackgroundBlurRadius", softGlassBlur(40, bgBlur)) and ok
+            ok = callGlassMethod(view, "setMiBackgroundBlurScaleRatio", softGlassScale(bgScale)) and ok
+            ok = callGlassMethod(view, "setMiViewBlurMode", 1) and ok
+            ok = callGlassMethod(
+                view, "setMiGlassBlurRadius",
+                softGlassBlur(36, refractionBlur), softGlassBlur(72, refractionBlur)
+            ) and ok
+            ok = callGlassMethod(view, "setMiViewMaterialType", 1) and ok
+            ok = callGlassMethod(view, "setMiGlass", params) and ok
+            if (!ok) {
+                clearHomeHandleGlass(view)
+                return
+            }
+            // 系统 setGlassOutlineEnable 使用的标志位：让材质按药丸轮廓生成
+            callGlassMethod(view, "setMiBackgroundBlurEnhanceFlag", 8192, 8192)
+            // background.opacity：以系统自适应底色做底色混合
+            if (paint != null) {
+                callGlassMethod(view, "clearMiBackgroundBlendColor")
+                callGlassMethod(
+                    view, "addMiBackgroundBlendColor",
+                    ((softGlassBlur(10, bgOpacity) * 255 / 100) shl 24) or (paint.color and 0x00FFFFFF), 101
+                )
+            }
+            val width = view.width
+            val height = view.height
+            if (width > 0 && height > 0) {
+                callGlassMethod(view, "setMiGlassSdfMaxSize", width.toFloat(), height.toFloat())
+            }
+            // 实心药丸交给原生材质，避免盖住玻璃
+            if (paint != null) {
+                if (savedPaintAlpha < 0) savedPaintAlpha = paint.alpha
+                paint.alpha = GLASS_TINT_ALPHA
+            }
+            glassApplied = true
+            view.invalidateOutline()
+            view.invalidate()
+        }
+
         /**
          * 注册配置实时同步接收器：设置页修改参数后立即生效，无需重启 SystemUI。
          */
@@ -210,6 +397,14 @@ object HomeHandleAnimatorHooker {
                         @Suppress("UNCHECKED_CAST")
                         val map = intent.getSerializableExtra(PrefsLiveSync.EXTRA_PREFS_MAP)
                             as? Map<String, String> ?: return
+                        // 液态玻璃开关或参数变化后立即重建/清理材质
+                        var glassChanged = false
+                        map.forEach { (key, value) ->
+                            if (GlassSettings.isGlassKey(key) && lastGlassValues.put(key, value) != value) {
+                                glassChanged = true
+                            }
+                        }
+                        if (glassChanged) applyHomeHandleGlass(force = true)
                         // 识别本次真正变化的动画参数：只改时长时当前值与目标值相同，
                         // 需要额外制造起始差值，否则动画没有可见效果。
                         val state = if (mIsInHome) "home" else "normal"
@@ -766,10 +961,15 @@ object HomeHandleAnimatorHooker {
                     }
 
                     mHomeHandle = mHorizontal.findViewById(mHomeHandleId)
+                    // 重新 inflate 后新 View 没有玻璃材质，需要重新下发
+                    glassApplied = false
+                    savedPaintAlpha = -1
+                    glassEligible = true
 
                     if (Reflect.getIntField(chain.thisObject, "mNavBarMode") != 2) {
                         // Not supported. set mHomeHandle to stub view to prevent crash
                         mHomeHandle = TextView(mContext)
+                        glassEligible = false
                         Toast.makeText(
                             mContext,
                             "MIUI Extra: Please disable Home Handle Anim on Virtual Key Mode !! * 3",
@@ -789,6 +989,7 @@ object HomeHandleAnimatorHooker {
                         val initialType = if (mIsInHome) EventType.HOME else EventType.NORMAL
                         opacityHomeHandle(initialType)
                         animateHomeHandleXYToNormal(initialType)
+                        applyHomeHandleGlass()
                         scheduleReconcile(600)
                         // 启动后按当前应用/桌面状态应用沉浸留白
                         mHandler?.removeCallbacks(immersiveInsetPost)
@@ -1046,6 +1247,25 @@ object HomeHandleAnimatorHooker {
                     chain.proceed(arrayOf<Any?>(value * moduleAlpha))
                 }
             }.onFailure { Log.w("Art_Chen", "[HH] hook NavigationHandle.setAlpha failed: $it") }
+
+            // 系统 setDarkIntensity 会重写 mPaint 颜色/alpha，玻璃开启时需保持淡色底
+            runCatching {
+                Reflect.findMethod(
+                    navHandleCls, "setDarkIntensity",
+                    parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
+                ).intercept { chain ->
+                    val result = chain.proceed()
+                    if (glassApplied && homeHandleReady) {
+                        runCatching {
+                            (Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint)?.alpha =
+                                GLASS_TINT_ALPHA
+                        }
+                    }
+                    result
+                }
+            }.onFailure {
+                Log.w("Art_Chen", "[HH] hook NavigationHandle.setDarkIntensity failed: $it")
+            }
         }
 
         val visCtrlCls = Reflect.loadClassOrNull(

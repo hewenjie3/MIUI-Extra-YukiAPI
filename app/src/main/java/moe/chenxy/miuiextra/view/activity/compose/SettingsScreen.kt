@@ -3,6 +3,7 @@ package moe.chenxy.miuiextra.view.activity.compose
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import moe.chenxy.miuiextra.utils.GlassSettings
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -125,6 +126,7 @@ fun MiuiExtraSettingsScreen(
     var homeHandleTurbo by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_anim_turbo_mode", false)) }
     var homeHandleImmersive by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_no_space", false)) }
     var homeHandleFollow by prefsSyncedBoolean(main, "home_handle_follow_enabled", true)
+    var liquidGlass by prefsSyncedBoolean(main, GlassSettings.KEY_ENABLED, false)
 
     var volumeAnim by rememberSaveable { mutableStateOf(main.getBoolean("use_chen_volume_animation", false)) }
     var volumeEffect by rememberSaveable { mutableStateOf(main.getString("chen_volume_animation_effect", "0") ?: "0") }
@@ -205,6 +207,19 @@ fun MiuiExtraSettingsScreen(
                     homeHandleAnim = it
                     save(PREFS_MAIN, "chen_home_handle_anim", it)
                 }
+                if (homeHandleAnim) {
+                    OutlinedButton(
+                        onClick = {
+                            context.startActivity(
+                                Intent().setClassName(
+                                    context,
+                                    "moe.chenxy.miuiextra.view.activity.HomeHandleCustomActivity",
+                                ),
+                            )
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("自定义手势条动画参数") }
+                }
                 SwitchRow("跟手（按住后跟随手指移动）", homeHandleFollow) {
                     homeHandleFollow = it
                     save(PREFS_MAIN, "home_handle_follow_enabled", it)
@@ -236,17 +251,25 @@ fun MiuiExtraSettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                OutlinedButton(
-                    onClick = {
-                        context.startActivity(
-                            Intent().setClassName(
-                                context,
-                                "moe.chenxy.miuiextra.view.activity.HomeHandleCustomActivity",
-                            ),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text("自定义手势条动画参数") }
+                if (homeHandleAnim) {
+                    SwitchRow("启用液态玻璃", liquidGlass) {
+                        liquidGlass = it
+                        save(PREFS_MAIN, GlassSettings.KEY_ENABLED, it)
+                    }
+                    if (liquidGlass) {
+                        OutlinedButton(
+                            onClick = {
+                                context.startActivity(
+                                    Intent().setClassName(
+                                        context,
+                                        "moe.chenxy.miuiextra.view.activity.HomeHandleGlassActivity",
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("液态玻璃参数") }
+                    }
+                }
             }
 
             FeatureCard(
