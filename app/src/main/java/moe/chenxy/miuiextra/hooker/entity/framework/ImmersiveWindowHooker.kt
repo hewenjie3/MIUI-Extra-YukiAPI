@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Rect
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
@@ -56,6 +58,16 @@ object ImmersiveWindowHooker {
     private var nextConfigRetryAt = 0L
 
     private val receiverInstalled = AtomicBoolean(false)
+
+    /** 配置加载与广播注册只在主线程执行，避免在 WMS 持有 WindowManagerGlobalLock 的路径上做 binder 调用 */
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
+
+    @Volatile
+    private var configTaskPosted = false
+
+    /** 广播注册失败后的重试时间点，避免布局热路径上反复投递任务 */
+    @Volatile
+    private var nextReceiverAttemptAt = 0L
 
     fun onHook() {
         runCatching { install() }
@@ -126,30 +138,47 @@ object ImmersiveWindowHooker {
     }
 
     /**
-     * 首次调用时读取配置并注册配置变更广播；之后仅依赖广播刷新。
-     * 远程 prefs 在注入进程内有缓存，只轮询读取无法感知设置页的实时修改。
+     * 首次调用时异步加载配置并注册配置变更广播；之后仅依赖广播刷新。
+     *
+     * 注意：本方法运行在 `WindowState#getInsetsState` 内，调用链持有
+     * `WindowManagerGlobalLock`。若在此同步 `registerReceiver` 或读取远程 prefs，
+     * 会与 AMS 的 `preBindApplication` 形成锁反转，开机阶段直接死锁并被 Watchdog
+     * 杀掉 system_server（表现为开机极慢/反复重启）。因此所有跨进程操作必须
+     * post 到主线程、在锁外执行。
      */
     private fun ensureConfig(win: Any, contextField: Field) {
-        if (!configLoaded) loadInitialConfig()
-        if (receiverInstalled.get()) return
+        if (receiverInstalled.get() || configTaskPosted) return
+        val now = SystemClock.uptimeMillis()
+        if (now < nextReceiverAttemptAt) return
         val ctx = runCatching { contextField.get(win) as? Context }.getOrNull() ?: return
-        runCatching { installReceiver(ctx) }
-            .onSuccess { receiverInstalled.set(true) }
-            .onFailure { Log.w(TAG, "[Immersive] register prefs receiver failed", it) }
+        configTaskPosted = true
+        nextReceiverAttemptAt = now + 1000L
+        mainHandler.post {
+            try {
+                if (configLoaded || loadInitialConfig()) {
+                    runCatching { installReceiver(ctx) }
+                        .onSuccess { receiverInstalled.set(true) }
+                        .onFailure { Log.w(TAG, "[Immersive] register prefs receiver failed", it) }
+                }
+            } finally {
+                configTaskPosted = false
+            }
+        }
     }
 
-    private fun loadInitialConfig() {
+    private fun loadInitialConfig(): Boolean {
         val now = SystemClock.uptimeMillis()
-        if (now < nextConfigRetryAt) return
+        if (now < nextConfigRetryAt) return false
         nextConfigRetryAt = now + 1000L
-        runCatching {
-            val sp = XposedRuntime.remotePreferences(PREFS_GROUP) ?: return
+        return runCatching {
+            val sp = XposedRuntime.remotePreferences(PREFS_GROUP) ?: return@runCatching false
             immersiveEnabled = sp.getBoolean(KEY_NO_SPACE, false)
             keepPackages = parseKeepPackages(
                 sp.getString(KEY_LIFT_APPS, DEFAULT_LIFT_APPS) ?: DEFAULT_LIFT_APPS
             )
             configLoaded = true
-        }
+            true
+        }.getOrDefault(false)
     }
 
     private fun installReceiver(ctx: Context) {

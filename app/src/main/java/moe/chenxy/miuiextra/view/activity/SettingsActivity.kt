@@ -31,19 +31,6 @@ class SettingsActivity : AppCompatActivity() {
         isActivated = checkActivated()
 
         setContent {
-            // 临时诊断：App 进程内注册运行时接收器，对照测试广播投递
-            androidx.compose.runtime.LaunchedEffect(Unit) {
-                runCatching {
-                    registerReceiver(
-                        object : android.content.BroadcastReceiver() {
-                            override fun onReceive(context: Context?, intent: android.content.Intent?) {
-                                android.util.Log.w("Art_Chen", "[AppDiag] broadcast received in APP: ${intent?.action}")
-                            }
-                        },
-                        android.content.IntentFilter("moe.chenxy.miuiextra.action.PREFS_CHANGED")
-                    )
-                }.onFailure { android.util.Log.w("Art_Chen", "[AppDiag] register failed", it) }
-            }
             MiuiExtraSettingsScreen(
                 isActivated = isActivated,
                 onRestartSystemUi = {
@@ -82,13 +69,8 @@ class SettingsActivity : AppCompatActivity() {
             val f = runCatching {
                 prefs.javaClass.getDeclaredField("mFile").apply { isAccessible = true }.get(prefs)
             }.getOrNull() as? java.io.File
-            // 每次打开 App 都修正模块配置的可读性，保证注入进程（XSharedPreferences）能读到
+            // 每次打开 App 都修正模块配置的可读性，保证注入进程能读到
             PrefsLiveSync.makeReadable(f)
-            android.util.Log.w(
-                "Art_Chen",
-                "[AppDiag] app main prefs file=$f othersReadable=${runCatching { f?.setReadable(true, false) }.getOrNull()} " +
-                    "vol=${prefs.getBoolean("use_chen_volume_animation", false)} eff=${prefs.getString("chen_volume_animation_effect", "0")}"
-            )
             true
         }.getOrDefault(false)
     }
