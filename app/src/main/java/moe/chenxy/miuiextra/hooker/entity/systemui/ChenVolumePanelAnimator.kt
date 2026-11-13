@@ -23,9 +23,10 @@ import kotlin.math.absoluteValue
 /**
  * 音量面板动效 Hook —— HyperOS4 原生 SystemUI 架构适配版。
  *
- * Hook 点为 VolumePanelViewController 的原生音量按键动效方法（取代旧版震动反馈旁路）：
- * - performKeyAnimFromVolumeChange(isShowUI, isVolumeUp, isVolumeDown)：每次音量键按下都会回调
- *   （含音量已满/已空时继续按键），据此驱动动效，因此满/空边界同样有动效。
+ * 动效方向来源分两路：
+ * - 正常加减：hook onStateChangedH，用 State 中的权威 level 与上一级别比较判向；
+ * - 已在最大/最小继续按键（level 不变）：hook performKeyAnimFromVolumeChange，
+ *   以其 isMax/isMin 判向，并抑制官方 SliderKeyAnim 回弹，改为播放本动效。
  *
  * 配置读取策略（保证「重启手机 / 重启 SystemUI / 运行中修改」三类场景一致生效）：
  * 1. Hook 安装时读取一次配置作为初值；
@@ -60,9 +61,6 @@ object ChenVolumePanelAnimator {
     private const val STRETCH = 1
     private const val SCALE = 2
 
-    /** 无效音量级别（读不到活跃列时返回） */
-    private const val NO_LEVEL = Int.MIN_VALUE
-
     /** 配置重读节流间隔：保证运行中修改能秒级生效，同时避免频繁文件 IO */
     private const val RECHECK_INTERVAL_MS = 500L
 
@@ -77,7 +75,7 @@ object ChenVolumePanelAnimator {
 
     private var lastCheckUptime = 0L
 
-    /** 每个 VolumePanelViewController 实例（普通面板 / 控制中心面板）各自的音量基准 */
+    /** 每个 VolumePanelViewController 实例上一次的权威音量级别（来自 State），用于推导动效方向 */
     private val lastLevels = WeakHashMap<Any, Int>()
 
     /** 滑块拖动时每个 VolumeSeekBarChangeListener 上次触发的音量级别（判定「一级」变化用） */
@@ -93,18 +91,37 @@ object ChenVolumePanelAnimator {
         loadPrefs()
         registerLiveSync()
 
-        // 原生音量按键动效方法：每次音量键按下（含满/空边界）都会回调，是驱动动效的唯一入口。
-        // 不额外 Hook onStateChangedH —— 它只在级别真正变化时回调，满/空时不会触发导致无动效。
+        // 正常加减的方向由级别变化推导：performKeyAnimFromVolumeChange 的参数是「是否到达最大/最小」，
+        // 正常步进时两者都为 false，无法判向；控制器仅在 levelChanged 时回调 onStateChanged。
         val controller = Reflect.loadClass(
             "com.android.systemui.miui.volume.VolumePanelViewController", classLoader
         )
         runCatching {
-            val method = Reflect.findMethod(controller, "performKeyAnimFromVolumeChange", paramCount = 3)
+            val method = Reflect.findMethod(controller, "onStateChangedH", paramCount = 1)
             method.intercept { chain ->
                 val result = chain.proceed()
-                val isVolumeUp = chain.args.getOrNull(1) as? Boolean ?: false
-                runCatching { handle(chain.thisObject, isVolumeUp) }
+                runCatching { handleLevelChanged(chain.thisObject, chain.args.getOrNull(0)) }
                 result
+            }
+        }.onFailure { Log.w(TAG, "[VolumeAnim] hook onStateChangedH failed", it) }
+
+        // 已在最大/最小继续按键时 level 不变，onStateChangedH 不会回调；
+        // 官方该路径只做 SliderKeyAnim 回弹，这里改为播放本动效并抑制官方回弹：
+        // isMax → 向上，isMin → 向下（只有到达边界时才会以 showUI=true 调用本方法）。
+        runCatching {
+            val method = Reflect.findMethod(controller, "performKeyAnimFromVolumeChange", paramCount = 3)
+            method.intercept { chain ->
+                val showUI = chain.args.getOrNull(0) as? Boolean ?: false
+                val isMax = chain.args.getOrNull(1) as? Boolean ?: false
+                val isMin = chain.args.getOrNull(2) as? Boolean ?: false
+                if (!showUI || (!isMax && !isMin)) return@intercept chain.proceed()
+                ensurePrefs()
+                if (!animOn) return@intercept chain.proceed()
+                val view = Reflect.getObjectField(chain.thisObject, "mVolumeView") as? View
+                    ?: return@intercept chain.proceed()
+                if (!view.isShown) return@intercept chain.proceed()
+                animate(view, isMax)
+                null
             }
         }.onFailure { Log.w(TAG, "[VolumeAnim] hook performKeyAnimFromVolumeChange failed", it) }
 
@@ -219,35 +236,32 @@ object ChenVolumePanelAnimator {
         }.onFailure { Log.w(TAG, "[VolumeAnim] load prefs failed", it) }
     }
 
-    private fun handle(instance: Any?, isVolumeUp: Boolean) {
+    private fun handleLevelChanged(instance: Any?, state: Any?) {
         ensurePrefs()
         if (!animOn) return
         if (instance == null) return
+        val level = stateLevel(state)
+        if (level < 0) return
+        // 基准始终更新（面板未显示时的按键也计入），保证下一次可见按键能正确判向
+        val prev = lastLevels.put(instance, level) ?: return
+        if (level == prev) return
         val view = Reflect.getObjectField(instance, "mVolumeView") as? View ?: return
         // 仅对实际显示中的面板做动效：SystemUI 内存在两个 VolumePanelViewController 实例
         // （needShowDialog 不同），未显示实例的回调会与可见实例重复/反向触发。
         if (!view.isShown) return
-
-        val level = activeLevel(instance)
-        val prev = lastLevels[instance]
-
-        // 方向：优先用音量级别增减；级别未变（已满/已空边界）或首次触发时用按键方向兜底
-        val top = when {
-            prev == null || level == NO_LEVEL -> isVolumeUp
-            level > prev -> true
-            level < prev -> false
-            else -> isVolumeUp
-        }
-        if (level != NO_LEVEL) lastLevels[instance] = level
-
-        animate(view, top)
+        animate(view, level > prev)
     }
 
-    /** 读取活跃音量列的进度作为音量级别（增减方向判定用） */
-    private fun activeLevel(instance: Any): Int = runCatching {
-        val column = Reflect.callMethod(instance, "getActiveColumn")
-        (Reflect.getObjectField(column, "slider") as SeekBar).progress
-    }.getOrDefault(NO_LEVEL)
+    /**
+     * 从回调 State 读取活跃流的权威级别。
+     * 不能读 slider.progress：它是动画中间值，同一回调内前后读取无差异，且滞后于真实级别。
+     */
+    private fun stateLevel(state: Any?): Int = runCatching {
+        val activeStream = Reflect.getIntField(state, "activeStream")
+        val states = Reflect.getObjectField(state, "states")
+        val streamState = Reflect.callMethod(states, "get", activeStream) ?: return -1
+        Reflect.getIntField(streamState, "level")
+    }.getOrDefault(-1)
 
     private fun animate(view: View, top: Boolean) {
         shift = if (effectMode == STRETCH) 50f else 25f
