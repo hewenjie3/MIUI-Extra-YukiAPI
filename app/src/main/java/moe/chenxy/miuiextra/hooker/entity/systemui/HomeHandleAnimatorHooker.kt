@@ -112,6 +112,17 @@ object HomeHandleAnimatorHooker {
     private lateinit var yAnimator: ValueAnimator
     private lateinit var alphaAnimator: ValueAnimator
 
+    /**
+     * 当前动画目标值。
+     * 同一目标被重复下发（enterHome/leaveHome/reconcile 等固定时机重放）时不再打断进行中的动画，
+     * 否则可配置时长越长、被截断越早，表现为弹性峰值随「时长」变化而不是只改变速度。
+     */
+    private var targetScaleX = 1f
+    private var targetScaleY = 1f
+    private var targetX = 0f
+    private var targetY = 0f
+    private var targetAlpha = 1f
+
     private lateinit var normalSettings: HomeHandleSettings
     private lateinit var pressedSettings: HomeHandleSettings
     private lateinit var onHomeSettings: HomeHandleSettings
@@ -505,6 +516,10 @@ object HomeHandleAnimatorHooker {
             //  两者都依赖会随跟手行程扩展的窗口高度，药丸不在缩放中心上，
             //  修改缩放 Y 时会连带上下位移（“一改缩放就往下移”）。
             mHomeHandle.pivotY = pillCenterY()
+            // 同一缩放目标已在动画中：不打断，让当前动画按自身时长走完
+            if (zoomXAnimator.isRunning && targetScaleX == scaleX && targetScaleY == scaleY) return
+            targetScaleX = scaleX
+            targetScaleY = scaleY
             if (zoomXAnimator.isRunning) zoomXAnimator.cancel()
             if (zoomYAnimator.isRunning) zoomYAnimator.cancel()
 
@@ -524,6 +539,9 @@ object HomeHandleAnimatorHooker {
                     mHomeHandle.translationX = it.animatedValue as Float
                 }
             }
+            // 同一位移目标已在动画中：不打断，让当前动画按自身时长走完
+            if (xAnimator.isRunning && targetX == offset) return
+            targetX = offset
             // Turbo 模式使用更强弹性插值器，松手回落带明显回弹
             xAnimator.interpolator =
                 if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false))
@@ -543,6 +561,9 @@ object HomeHandleAnimatorHooker {
                     mHomeHandle.translationY = it.animatedValue as Float
                 }
             }
+            // 同一位移目标已在动画中：不打断，让当前动画按自身时长走完
+            if (yAnimator.isRunning && targetY == offset) return
+            targetY = offset
             // MODIFIED: Turbo 模式使用更强弹性插值器，松手回落带明显回弹（bouncy）
             yAnimator.interpolator =
                 if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false))
@@ -609,20 +630,23 @@ object HomeHandleAnimatorHooker {
                 alphaAnimator.addUpdateListener(doOnOpacityUpdate)
             }
 
-            // 直接 cancel 当前动画后按目标状态执行，保证松手回落一定发生
-            if (alphaAnimator.isRunning) {
-                alphaAnimator.cancel()
-            }
-
             val setting = settingsFor(type)
             val to = targetAlphaOf(type).coerceIn(0f, 1f)
             moduleAlpha = to
-            // 过渡时长统一取目标状态的「透明程度时长」，参数与实际观感一一对应
-            alphaAnimator.duration = setting.alphaAnimDuration
-            alphaAnimator.setFloatValues(mHomeHandle.alpha, to)
+            // 同一透明度目标已在动画中：不打断，让当前动画按自身时长走完
+            if (!alphaAnimator.isRunning || targetAlpha != to) {
+                targetAlpha = to
+                // 直接 cancel 当前动画后按目标状态执行，保证松手回落一定发生
+                if (alphaAnimator.isRunning) {
+                    alphaAnimator.cancel()
+                }
+                // 过渡时长统一取目标状态的「透明程度时长」，参数与实际观感一一对应
+                alphaAnimator.duration = setting.alphaAnimDuration
+                alphaAnimator.setFloatValues(mHomeHandle.alpha, to)
 
-            mHandler?.removeCallbacks(opacityHomeHandleRunnable)
-            mHandler?.post(opacityHomeHandleRunnable)
+                mHandler?.removeCallbacks(opacityHomeHandleRunnable)
+                mHandler?.post(opacityHomeHandleRunnable)
+            }
 
             val squash = if (type == EventType.PRESSED &&
                 mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
