@@ -1,71 +1,12 @@
-<resources xmlns:tools="http://schemas.android.com/tools">
-        <style name="Theme.MiuiExtra" parent="Theme.MiuiExtra.Light" />
-        <!-- Base application theme. -->
-        <style name="Theme.MiuiExtra.Light" parent="Theme.Material3.DynamicColors.Light.Rikka">
-                <item name="colorPrimaryVariant">@color/material_grey_300</item>
-                <item name="android:statusBarColor">?android:colorBackground</item>
-                <item name="android:windowTranslucentStatus">true</item>
-                <item name="android:windowTranslucentNavigation">false</item>
-                <item name="android:windowLightStatusBar">true</item>
-                <item name="android:textAppearanceListItem">?textAppearanceSubtitle1</item>
-                <item name="android:colorAccent">?colorPrimary</item>
-                <item name="android:colorControlActivated">?colorPrimary</item>
-                <item name="android:windowActionBar">false</item>
-                <item name="android:windowNoTitle">true</item>
-                <item name="windowActionBar">false</item>
-                <item name="windowNoTitle">true</item>
-
-                <item name="android:ambientShadowAlpha">@dimen/ambient_shadow_alpha</item>
-                <item name="android:spotShadowAlpha">@dimen/spot_shadow_alpha</item>
-        </style>
-
-        <!-- SubtitleCollapsingToolbarLayout styles -->
-        <style name="Widget.Design.SubtitleCollapsingToolbar" parent="Widget.Design.CollapsingToolbar" />
-
-        <style name="TextAppearance.Design.SubtitleCollapsingToolbar.ExpandedTitle" parent="TextAppearance.Design.CollapsingToolbar.Expanded" />
-
-        <style name="TextAppearance.Design.SubtitleCollapsingToolbar.ExpandedSubtitle" parent="TextAppearance.AppCompat.Title">
-                <item name="android:textColor">?android:attr/textColorSecondary</item>
-        </style>
-
-        <style name="language_menu_style" parent="ThemeOverlay.Preference.SimpleMenuPreference.PopupMenu">
-                <item name="android:textAlignment">textStart</item>
-        </style>
-        <style name="Widget.Button.TextButton.Dialog.FullWidth" parent="Widget.Material3.Button.TextButton.Dialog.Flush">
-                <item name="android:layout_width">0dp</item>
-                <item name="android:layout_weight">1</item>
-                <item name="android:maxWidth">@null</item>
-        </style>
-        <style name="ThemeOverlay.MaterialAlertDialog.Centered.FullWidthButtons" parent="ThemeOverlay.Material3.MaterialAlertDialog.Centered">
-                <!-- Mark spacer as gone when showing full width buttons -->
-                <item name="materialAlertDialogButtonSpacerVisibility">2</item>
-                <item name="buttonBarPositiveButtonStyle">@style/Widget.Button.TextButton.Dialog.FullWidth</item>
-                <item name="buttonBarNegativeButtonStyle">@style/Widget.Button.TextButton.Dialog.FullWidth</item>
-                <item name="buttonBarNeutralButtonStyle">@style/Widget.Button.TextButton.Dialog.FullWidth</item>
-        </style>
-        <style name="ThemeOverlay.MaterialAlertDialog.FullWidthButtons" parent="ThemeOverlay.Material3.MaterialAlertDialog">
-                <!-- Mark spacer as gone when showing full width buttons -->
-                <item name="materialAlertDialogButtonSpacerVisibility">2</item>
-                <item name="buttonBarPositiveButtonStyle">@style/Widget.Button.TextButton.Dialog.FullWidth</item>
-                <item name="buttonBarNegativeButtonStyle">@style/Widget.Button.TextButton.Dialog.FullWidth</item>
-                <item name="buttonBarNeutralButtonStyle">@style/Widget.Button.TextButton.Dialog.FullWidth</item>
-        </style>
-
-        <style name="Base.ThemeOverlay.AppCompat.Dark.ActionBar" tools:override="true">
-                <item name="android:colorControlNormal">?android:attr/textColorPrimary</item>
-                <item name="colorControlNormal">?android:attr/textColorPrimary</item>
-                <item name="searchViewStyle">@style/Widget.AppCompat.SearchView.ActionBar</item>
-        </style>
-
-        <style name="Widget.MaterialComponents.CompoundButton.CheckBox" parent="Widget.AppCompat.CompoundButton.CheckBox" tools:override="true">
-                <item name="enforceMaterialTheme">true</item>
-                <item name="useMaterialThemeColors">true</item>
-        </style>
-
-        <style name="Widget.MaterialComponents.CompoundButton.RadioButton" parent="Widget.AppCompat.CompoundButton.RadioButton" tools:override="true">
-                <item name="enforceMaterialTheme">true</item>
-                <item name="useMaterialThemeColors">true</item>
-        </style>
-
-        <style name="ThemeOverlay.Material.Dialog.ColorPicker" parent="@style/ThemeOverlay.Material3.MaterialAlertDialog.Centered" tools:override="true" />
+<resources>
+    <!-- 设置界面已全量 Compose 且固定浅色，主题仅保留窗口装饰配置 -->
+    <style name="Theme.MiuiExtra" parent="Theme.Material3.Light">
+        <!-- 各 Activity 均调用 WindowCompat.setDecorFitsSystemWindows(false)，状态栏透明以保持 edge-to-edge -->
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="windowActionBar">false</item>
+        <item name="windowNoTitle">true</item>
+    </style>
 </resources>
