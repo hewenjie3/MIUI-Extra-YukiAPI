@@ -6,20 +6,21 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import moe.chenxy.miuiextra.utils.ChenUtils
 import moe.chenxy.miuiextra.utils.PrefsLiveSync
 import moe.chenxy.miuiextra.view.activity.compose.MiuiExtraSettingsScreen
 
 const val SHELL_RESTART_SYSTEMUI = "killall com.android.systemui"
-const val SHELL_RESTART_MI_WALLPAPER = "killall com.miui.miwallpaper"
 
 /**
  * 模块设置主界面，仅保留 震动 / 手势条 / 音量条 三项功能入口。
  */
 class SettingsActivity : AppCompatActivity() {
 
-    private var isActivated = false
+    /** 必须是 Compose State，onResume 重新检测后才会触发重组刷新激活状态 */
+    private val isActivated = mutableStateOf(false)
 
     @SuppressLint("WorldReadableFiles")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -28,11 +29,11 @@ class SettingsActivity : AppCompatActivity() {
         // Edge-to-edge，具体 insets 由 Compose 侧处理
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        isActivated = checkActivated()
+        isActivated.value = checkActivated()
 
         setContent {
             MiuiExtraSettingsScreen(
-                isActivated = isActivated,
+                isActivated = isActivated.value,
                 onRestartSystemUi = {
                     Thread {
                         val ok = ChenUtils.execShell(SHELL_RESTART_SYSTEMUI)
@@ -52,7 +53,7 @@ class SettingsActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         // 重新确认激活状态（设置页从后台返回时刷新）
-        isActivated = checkActivated()
+        isActivated.value = checkActivated()
     }
 
     /**

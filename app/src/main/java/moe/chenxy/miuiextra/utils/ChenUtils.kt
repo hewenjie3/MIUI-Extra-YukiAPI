@@ -21,57 +21,9 @@ class ChenUtils {
             S(12),
         }
 
-        /** HyperOS 版本属性（如 "OS4.0"） */
-        private const val PROP_MI_OS_VERSION = "ro.mi.os.version.name"
-
-        /**
-         * 判断是否 HyperOS 4 及以上。
-         *
-         * @return 是 HyperOS4+ 返回 true；无法解析版本时返回 false
-         */
-        fun isHyperOS4OrAbove(): Boolean = getHyperOsMajorVersion() >= 4
-
-        /**
-         * 解析 HyperOS 主版本号。
-         *
-         * @return 主版本号（如 OS4.0 -> 4）；解析失败返回 -1
-         */
-        fun getHyperOsMajorVersion(): Int {
-            val raw = getSystemProperty(PROP_MI_OS_VERSION) ?: return -1
-            val matched = Regex("OS(\\d+)").find(raw) ?: return -1
-            return matched.groupValues[1].toIntOrNull() ?: -1
-        }
-
-        private fun getSystemProperty(key: String): String? {
-            return runCatching {
-                val propClass = Class.forName("android.os.SystemProperties")
-                propClass.getMethod("get", String::class.java).invoke(null, key) as? String
-            }.getOrNull()
-        }
-
-
-        fun performVibrateClick(context: Context) {
-            val vibrator = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vibrator.defaultVibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
-        }
-
-        fun performVibrateHeavyClick(context: Context) {
-            val vibrator = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vibrator.defaultVibrator.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
-        }
-
         fun performVibrateAnyIndex(context: Context, id: Int) {
             val vibrator = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
             vibrator.defaultVibrator.vibrate(VibrationEffect.createPredefined(id))
-        }
-
-        fun cancelAnyVibration(context: Context) {
-            val vibrator = context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager
-            vibrator.cancel()
-        }
-
-        fun lerp(start: Float, stop: Float, amount: Float): Float {
-            return start + (stop - start) * amount
         }
 
         /**

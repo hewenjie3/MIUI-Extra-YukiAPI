@@ -3,7 +3,6 @@ package moe.chenxy.miuiextra.hooker.entity.theme
 import android.content.Intent
 import android.util.Log
 import android.view.View
-import android.widget.FrameLayout
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 import moe.chenxy.miuiextra.xposed.intercept
@@ -237,10 +236,8 @@ object ThemeManagerEnhanceHooker {
                     ctor.intercept { chain ->
                         val result = chain.proceed()
                         chain.args.filterIsInstance<View>().forEach { view ->
-                            runCatching {
-                                view.layoutParams = FrameLayout.LayoutParams(0, 0)
-                                view.visibility = View.GONE
-                            }
+                            // 只置 GONE：父容器类型未知，强设 FrameLayout.LayoutParams 会在布局期类型不匹配
+                            runCatching { view.visibility = View.GONE }
                         }
                         result
                     }

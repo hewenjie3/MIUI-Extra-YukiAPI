@@ -86,8 +86,8 @@ object VibratorMapHooker {
         )
         onPrebaked.intercept { chain ->
             val args = chain.args
-            initEffectMap()
             if (getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)) {
+                initEffectMap()
                 // 新签名中 PrebakedSegment 为第 3 个参数
                 val segment = if (isNewPrebakedOn) args[2] else args[0]
                 val effectId = Reflect.callMethod(segment, "getEffectId") as Int
@@ -155,7 +155,6 @@ object VibratorMapHooker {
         // 特效映射必须在此改写 segment 的 mEffectId 才能生效。
         // 两条路径均探测注册，互不影响：老系统走 startVibrating，HyperOS4 走 play
         val remapSegment: (Any) -> Unit = remapSegment@{ segment ->
-            initEffectMap()
             val remapEnabled = getBoolean(vibratorPrefs, "enable_vibrator_remap", false)
             val effectRemapEnabled =
                 getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)
@@ -174,6 +173,7 @@ object VibratorMapHooker {
             if (!effectRemapEnabled) {
                 return@remapSegment
             }
+            initEffectMap()
             val effectId = Reflect.callMethod(segment, "getEffectId") as Int
             if (mEffectMap.containsKey(effectId)) {
                 Reflect.setObjectField(segment, "mEffectId", mEffectMap[effectId])
@@ -317,9 +317,13 @@ object VibratorMapHooker {
         stepId: Long
     ) {
         val fastLimit = if (effectId > 5) 40 else 30
-        if (System.currentTimeMillis() - mLastPerformEffect < fastLimit) {
+        val now = System.currentTimeMillis()
+        if (now - mLastPerformEffect < fastLimit) {
             return
         }
+        // 时间戳必须在各分支调用前更新：HyperOS4 走下方 on(...,PrebakedSegment) 提前返回，
+        // 原实现只在 legacy 分支末尾赋值，导致该分支节流永不生效
+        mLastPerformEffect = now
 
         // HyperOS4(Android17) 的 HalVibrator 运行时实现为 VintfHalVibrator$DefaultHalVibrator，
         // 它没有旧版 VibratorController 的 mNativeWrapper 字段，而是提供
@@ -365,7 +369,6 @@ object VibratorMapHooker {
                 ), effectId, effectStrength, vibrationId
             )
         }
-        mLastPerformEffect = System.currentTimeMillis()
     }
 
     private fun getBoolean(

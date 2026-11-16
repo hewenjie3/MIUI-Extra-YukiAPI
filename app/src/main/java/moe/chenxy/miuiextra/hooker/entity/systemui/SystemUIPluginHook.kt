@@ -67,7 +67,9 @@ object SystemUIPluginHook {
                 captureFromInjector()
                 if (installed) return
                 attempts++
-                handler.postDelayed(this, if (attempts < 20) 2000L else 10000L)
+                // 兜底仅覆盖启动时序：40s 内未捕获即放弃，避免常驻轮询
+                if (attempts >= 20) return
+                handler.postDelayed(this, 2000L)
             }
         }
         handler.postDelayed(poll, 1000L)

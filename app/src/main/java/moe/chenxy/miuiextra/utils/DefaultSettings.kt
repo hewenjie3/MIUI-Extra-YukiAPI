@@ -37,9 +37,9 @@ object DefaultSettings {
         "home_handle_setting_scaley_home" to 100,
         "home_handle_setting_offsetx_home" to 0,
         "home_handle_setting_offsety_home" to 0,
-        "home_handle_setting_duration_alpha_home" to 600,
-        "home_handle_setting_duration_scale_home" to 600,
-        "home_handle_setting_duration_xy_home" to 600,
+        "home_handle_setting_duration_alpha_home" to 1200,
+        "home_handle_setting_duration_scale_home" to 1200,
+        "home_handle_setting_duration_xy_home" to 800,
 
         // 按下状态
         "home_handle_setting_transdegree_pressed" to 30,

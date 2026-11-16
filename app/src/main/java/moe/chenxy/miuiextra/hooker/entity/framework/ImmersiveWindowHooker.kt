@@ -62,8 +62,8 @@ object ImmersiveWindowHooker {
     /** 配置加载与广播注册只在主线程执行，避免在 WMS 持有 WindowManagerGlobalLock 的路径上做 binder 调用 */
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
 
-    @Volatile
-    private var configTaskPosted = false
+    /** 配置加载与广播注册是否已投递，CAS 保证多线程 getInsetsState 下只投递一次 */
+    private val configTaskPosted = AtomicBoolean(false)
 
     /** 广播注册失败后的重试时间点，避免布局热路径上反复投递任务 */
     @Volatile
@@ -147,11 +147,11 @@ object ImmersiveWindowHooker {
      * post 到主线程、在锁外执行。
      */
     private fun ensureConfig(win: Any, contextField: Field) {
-        if (receiverInstalled.get() || configTaskPosted) return
+        if (receiverInstalled.get()) return
         val now = SystemClock.uptimeMillis()
         if (now < nextReceiverAttemptAt) return
         val ctx = runCatching { contextField.get(win) as? Context }.getOrNull() ?: return
-        configTaskPosted = true
+        if (!configTaskPosted.compareAndSet(false, true)) return
         nextReceiverAttemptAt = now + 1000L
         mainHandler.post {
             try {
@@ -161,7 +161,7 @@ object ImmersiveWindowHooker {
                         .onFailure { Log.w(TAG, "[Immersive] register prefs receiver failed", it) }
                 }
             } finally {
-                configTaskPosted = false
+                configTaskPosted.set(false)
             }
         }
     }

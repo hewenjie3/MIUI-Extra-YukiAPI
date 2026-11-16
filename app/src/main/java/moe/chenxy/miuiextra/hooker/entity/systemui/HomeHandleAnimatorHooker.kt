@@ -46,9 +46,6 @@ object HomeHandleAnimatorHooker {
 
         fun getInt(key: String, def: Int): Int =
             XposedRuntime.prefInt(group, key, def)
-
-        fun getString(key: String, def: String): String =
-            XposedRuntime.prefString(group, key, def)
     }
 
     private val mainPrefs = Prefs("chen_main_settings")
@@ -708,14 +705,12 @@ object HomeHandleAnimatorHooker {
 
         fun releaseGesture() {
             val eventType = if (!mIsInHome) EventType.NORMAL else EventType.HOME
-            Log.w("Art_Chen", "[HH] release -> $eventType")
             opacityHomeHandle(eventType)
             animateHomeHandleXYToNormal(eventType)
             motionTriggered = false
         }
 
         fun leaveHome() {
-            Log.w("Art_Chen", "[HH] leaveHome -> NORMAL")
             opacityHomeHandle(EventType.NORMAL)
             animateHomeHandleXYToNormal(EventType.NORMAL)
             scheduleReconcile(400)
@@ -725,7 +720,6 @@ object HomeHandleAnimatorHooker {
         }
         fun enterHome() {
             // Opacity after current motion released
-            Log.w("Art_Chen", "[HH] enterHome motionTriggered=$motionTriggered -> HOME")
             if (!motionTriggered) {
                 opacityHomeHandle(EventType.HOME)
                 animateHomeHandleXYToNormal(EventType.HOME)
@@ -787,16 +781,26 @@ object HomeHandleAnimatorHooker {
         var screenHeight: Int
         fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
             if (inputEvent is MotionEvent) {
+                // 仅在底部手势区按下或已进入跟手会话时投递主线程，
+                // 避免全屏滚动等高频 MOVE 每帧拷贝一次 MotionEvent 并占用主线程消息队列
+                if (!motionTriggered) {
+                    val action = inputEvent.actionMasked
+                    if (action != MotionEvent.ACTION_DOWN && action != MotionEvent.ACTION_POINTER_DOWN) {
+                        return
+                    }
+                    val ctx = mContext ?: return
+                    val realHeight = getScreenRealHeight(ctx)
+                    val height = getScreenHeight(ctx)
+                    val inGestureArea = if (!isAboveU && realHeight - height > 1) {
+                        inputEvent.y > height
+                    } else {
+                        inputEvent.y > realHeight - origBarHeight * 2
+                    }
+                    if (!inGestureArea) return
+                }
                 // obtain the event to local runnable to fix the race condition
                 val motionEvent = MotionEvent.obtain(inputEvent)
-//                        Log.i(
-//                            "Art_Chen",
-//                            "motionEvent actionMasked: ${motionEvent.actionMasked} x: ${motionEvent.x}, y: ${motionEvent.y}"
-//                        )
                 mHandler?.post {
-                    if (motionEvent.actionMasked != MotionEvent.ACTION_MOVE) {
-                        Log.w("Art_Chen", "[HH] evt action=${motionEvent.actionMasked} y=${motionEvent.y} mIsInHome=$mIsInHome")
-                    }
                     if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN
                         && (systemHandleHidden || isHidden
                                 // 未同步到系统隐藏状态时（hook 不可用）回退到 alpha 判据
@@ -849,7 +853,6 @@ object HomeHandleAnimatorHooker {
                             baseX = motionEvent.x
                             baseY = motionEvent.y
                             motionTriggered = true
-                            Log.w("Art_Chen", "[HH] DOWN mIsInHome=$mIsInHome alpha=${runCatching { mHomeHandle.alpha }.getOrNull()}")
                         }
                     }
 
@@ -883,9 +886,8 @@ object HomeHandleAnimatorHooker {
                             && !fromRelay
                             && ChenInputEventDispatcher.isRelayConfirmed()
                         ) {
-                            Log.w("Art_Chen", "[HH] CANCEL(pilfer) -> keep PRESSED, wait relay UP")
+                            // pilfer 抢占通知：手指仍在屏幕上，保持 PRESSED 等待 relay 通道的真实 UP
                         } else {
-                            Log.w("Art_Chen", "[HH] UP action=${motionEvent.actionMasked} mIsInHome=$mIsInHome")
                             releaseGesture()
                         }
                     }
@@ -1384,19 +1386,6 @@ object HomeHandleAnimatorHooker {
             sRealSizes[orientation] = point
         }
         return sRealSizes[orientation]?.y ?: getScreenRealHeight(context)
-    }
-
-    private fun getScreenRealWidth(context: Context): Int {
-        var orientation = context.resources?.configuration?.orientation
-        orientation = if (orientation == 1) 0 else 1
-        if (sRealSizes[orientation] == null) {
-            val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
-            val display = windowManager.defaultDisplay
-            val point = Point()
-            display.getRealSize(point)
-            sRealSizes[orientation] = point
-        }
-        return sRealSizes[orientation]?.x ?: getScreenRealWidth(context)
     }
 
 

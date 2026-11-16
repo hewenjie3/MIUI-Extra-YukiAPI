@@ -97,24 +97,14 @@ object Reflect {
     fun getFloatField(obj: Any?, name: String): Float =
         findField(requireTarget(obj, name).javaClass, name).getFloat(obj)
 
-    fun getStaticIntField(clazz: Class<*>, name: String): Int = findField(clazz, name).getInt(null)
-
     fun getStaticObjectField(clazz: Class<*>, name: String): Any? = findField(clazz, name).get(null)
 
     fun setObjectField(obj: Any?, name: String, value: Any?) {
         findField(requireTarget(obj, name).javaClass, name).set(obj, value)
     }
 
-    fun setBooleanField(obj: Any?, name: String, value: Boolean) {
-        findField(requireTarget(obj, name).javaClass, name).setBoolean(obj, value)
-    }
-
     fun setIntField(obj: Any?, name: String, value: Int) {
         findField(requireTarget(obj, name).javaClass, name).setInt(obj, value)
-    }
-
-    fun setFloatField(obj: Any?, name: String, value: Float) {
-        findField(requireTarget(obj, name).javaClass, name).setFloat(obj, value)
     }
 
     fun callMethod(obj: Any?, name: String, vararg args: Any?): Any? =
@@ -133,17 +123,6 @@ object Reflect {
 
     fun callStaticMethod(clazz: Class<*>, name: String, vararg args: Any?): Any? =
         findMethodByArgs(clazz, name, args).invoke(null, *args)
-
-    /** 按显式参数类型调用静态方法。 */
-    fun callStaticMethodExact(
-        clazz: Class<*>,
-        name: String,
-        paramTypes: Array<out Class<*>?>,
-        vararg args: Any?,
-    ): Any? {
-        val types = paramTypes.map { it ?: Any::class.java }.toTypedArray()
-        return findMethodExact(clazz, name, *types).invoke(null, *args)
-    }
 
     private fun requireTarget(obj: Any?, name: String): Any =
         obj ?: throw IllegalArgumentException("调用 $name 时目标对象为 null")

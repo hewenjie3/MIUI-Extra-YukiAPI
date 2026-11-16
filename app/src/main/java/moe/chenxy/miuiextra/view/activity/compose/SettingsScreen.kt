@@ -70,7 +70,7 @@ private fun Context.writePref(name: String, key: String, value: Any) {
             is Int -> putInt(key, value)
             is String -> putString(key, value)
         }
-    }.commit()
+    }.apply()
     // 写入完成后实时广播，通知注入进程（SystemUI 等）更新内存态配置
     PrefsLiveSync.notifyChanged(this, name)
 }
@@ -181,9 +181,9 @@ fun MiuiExtraSettingsScreen(
                         3 -> "强"
                         else -> "标准"
                     },
-                    onValueChange = {
-                        vibratorStrength = it
-                        save(PREFS_VIBRATOR, "vibrator_remap_strength", it)
+                    onValueChange = { vibratorStrength = it },
+                    onValueChangeFinished = {
+                        save(PREFS_VIBRATOR, "vibrator_remap_strength", vibratorStrength)
                     },
                 )
                 SwitchRow("启用预置效果重映射", vibratorEffectEnabled) {
@@ -406,32 +406,12 @@ private fun SwitchRow(label: String, checked: Boolean, onCheckedChange: (Boolean
 }
 
 @Composable
-private fun ParamSlider(
-    label: String,
-    value: Int,
-    range: IntRange,
-    valueText: String,
-    onValueChange: (Int) -> Unit,
-) {
-    Column {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, modifier = Modifier.weight(1f))
-            Text(valueText, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Medium)
-        }
-        Slider(
-            value = value.toFloat(),
-            onValueChange = { onValueChange(it.roundToInt()) },
-            valueRange = range.first.toFloat()..range.last.toFloat(),
-        )
-    }
-}
-
-@Composable
 private fun LabeledSlider(
     label: String,
     value: Int,
     valueText: String,
     onValueChange: (Int) -> Unit,
+    onValueChangeFinished: () -> Unit,
 ) {
     Column {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -441,6 +421,7 @@ private fun LabeledSlider(
         Slider(
             value = value.toFloat(),
             onValueChange = { onValueChange(it.roundToInt()) },
+            onValueChangeFinished = onValueChangeFinished,
             valueRange = 1f..3f,
             steps = 1,
         )

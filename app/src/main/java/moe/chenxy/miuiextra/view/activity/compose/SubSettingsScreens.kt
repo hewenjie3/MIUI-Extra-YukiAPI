@@ -2,6 +2,8 @@ package moe.chenxy.miuiextra.view.activity.compose
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -35,6 +37,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -517,10 +520,18 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
     var followMax by rememberSaveable { mutableStateOf(prefs.getInt("home_handle_follow_max", 160)) }
 
     // MODIFIED: 写入后广播，SystemUI 注入进程才能实时预览动画参数；
-    //  原来只写 SharedPreferences 不广播，调整参数后必须等下一次手势才生效。
+    //  输入框按字符触发，广播去抖 300ms，避免每次按键都做全量配置同步
+    val syncHandler = remember { Handler(Looper.getMainLooper()) }
+    val syncRunnable = remember {
+        Runnable { PrefsLiveSync.notifyChanged(context, PREFS_MAIN) }
+    }
+    DisposableEffect(Unit) {
+        onDispose { syncHandler.removeCallbacks(syncRunnable) }
+    }
     fun put(key: String, value: Any) {
         prefs.put(key, value)
-        PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+        syncHandler.removeCallbacks(syncRunnable)
+        syncHandler.postDelayed(syncRunnable, 300)
     }
 
     SubScaffold("手势条自定义", onBack) {

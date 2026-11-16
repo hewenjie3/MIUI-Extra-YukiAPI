@@ -30,8 +30,7 @@ import kotlin.math.absoluteValue
  *
  * 配置读取策略（保证「重启手机 / 重启 SystemUI / 运行中修改」三类场景一致生效）：
  * 1. Hook 安装时读取一次配置作为初值；
- * 2. 每次触发时按 500ms 节流重读配置——保证运行中切换开关/动效也能即时生效；
- * 3. 同时接收 App 写入配置后广播的全量键值，做到零延迟同步。
+ * 2. 接收 App 写入配置后广播的全量键值，运行中修改零延迟生效。
  *
  * 开关关闭时不施加任何变换，音量面板保持官方原生样式。
  *
@@ -61,9 +60,6 @@ object ChenVolumePanelAnimator {
     private const val STRETCH = 1
     private const val SCALE = 2
 
-    /** 配置重读节流间隔：保证运行中修改能秒级生效，同时避免频繁文件 IO */
-    private const val RECHECK_INTERVAL_MS = 500L
-
     @Volatile
     private var animOn = false
 
@@ -72,8 +68,6 @@ object ChenVolumePanelAnimator {
 
     @Volatile
     private var stepHapticOn = false
-
-    private var lastCheckUptime = 0L
 
     /** 每个 VolumePanelViewController 实例上一次的权威音量级别（来自 State），用于推导动效方向 */
     private val lastLevels = WeakHashMap<Any, Int>()
@@ -115,7 +109,6 @@ object ChenVolumePanelAnimator {
                 val isMax = chain.args.getOrNull(1) as? Boolean ?: false
                 val isMin = chain.args.getOrNull(2) as? Boolean ?: false
                 if (!showUI || (!isMax && !isMin)) return@intercept chain.proceed()
-                ensurePrefs()
                 if (!animOn) return@intercept chain.proceed()
                 val view = Reflect.getObjectField(chain.thisObject, "mVolumeView") as? View
                     ?: return@intercept chain.proceed()
@@ -132,7 +125,6 @@ object ChenVolumePanelAnimator {
             method.intercept { chain ->
                 val result = chain.proceed()
                 runCatching {
-                    ensurePrefs()
                     if (!stepHapticOn) return@runCatching
                     val isLongPress = chain.args.getOrNull(0) as? Boolean ?: return@runCatching
                     val isMax = chain.args.getOrNull(1) as? Boolean ?: return@runCatching
@@ -155,7 +147,6 @@ object ChenVolumePanelAnimator {
             method.intercept { chain ->
                 val result = chain.proceed()
                 runCatching {
-                    ensurePrefs()
                     if (!stepHapticOn) return@runCatching
                     val seekBar = chain.args.getOrNull(0) as? SeekBar ?: return@runCatching
                     val progress = chain.args.getOrNull(1) as? Int ?: return@runCatching
@@ -198,7 +189,6 @@ object ChenVolumePanelAnimator {
                     animOn = PrefsLiveSync.decodeBoolean(map[KEY_ENABLE], animOn)
                     effectMode = PrefsLiveSync.decodeInt(map[KEY_EFFECT], effectMode)
                     stepHapticOn = PrefsLiveSync.decodeBoolean(map[KEY_STEP_HAPTIC], stepHapticOn)
-                    lastCheckUptime = SystemClock.uptimeMillis()
                     Log.w(TAG, "[VolumeAnim] live sync, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
                 }
             }
@@ -214,19 +204,6 @@ object ChenVolumePanelAnimator {
         }.onFailure { Log.w(TAG, "[VolumeAnim] register live sync failed", it) }
     }
 
-    /**
-     * 触发时按节流刷新配置（音量动效与步进震动开关共用）。
-     *
-     * 无论当前开关状态如何都按节流重读，保证「运行中改开关 / 改动效」都能即时生效。
-     */
-    private fun ensurePrefs() {
-        val now = SystemClock.uptimeMillis()
-        if (now - lastCheckUptime >= RECHECK_INTERVAL_MS) {
-            lastCheckUptime = now
-            loadPrefs()
-        }
-    }
-
     private fun loadPrefs() {
         runCatching {
             animOn = XposedRuntime.prefBoolean(PREFS_NAME, KEY_ENABLE, false)
@@ -237,7 +214,6 @@ object ChenVolumePanelAnimator {
     }
 
     private fun handleLevelChanged(instance: Any?, state: Any?) {
-        ensurePrefs()
         if (!animOn) return
         if (instance == null) return
         val level = stateLevel(state)

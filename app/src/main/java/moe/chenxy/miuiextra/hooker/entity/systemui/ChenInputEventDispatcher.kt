@@ -188,17 +188,6 @@ object ChenInputEventDispatcher {
         return null
     }
 
-    fun unregister() {
-        mInputEventReceiver?.let { receiver ->
-            runCatching { Reflect.callMethod(receiver, "dispose") }
-        }
-        mInputMonitor?.let { monitor ->
-            runCatching { Reflect.callMethod(monitor, "dispose") }
-        }
-        relayConfirmed = false
-        inited = false
-    }
-
     /**
      * 发布 relay Binder 服务端并广播给 system_server。
      *

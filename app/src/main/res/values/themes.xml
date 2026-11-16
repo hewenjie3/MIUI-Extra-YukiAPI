@@ -14,8 +14,6 @@
                 <item name="android:windowNoTitle">true</item>
                 <item name="windowActionBar">false</item>
                 <item name="windowNoTitle">true</item>
-                <!-- Extend this style if you have other custom preferences -->
-                <item name="preferenceTheme">@style/PreferenceThemeOverlay.Rikka.Material3</item>
 
                 <item name="android:ambientShadowAlpha">@dimen/ambient_shadow_alpha</item>
                 <item name="android:spotShadowAlpha">@dimen/spot_shadow_alpha</item>
