@@ -10,6 +10,16 @@ object GlassSettings {
     /** 功能开关 */
     const val KEY_ENABLED = "home_handle_liquid_glass"
 
+    /** 光边开关（Int 0/1）：开启后在药丸顶部绘制镜面高光、底部绘制内阴影 */
+    const val KEY_BORDER_ENABLED = "home_handle_glass_border_enabled"
+
+    /** 光边强度（0-20，即顶部高光不透明度百分比；默认 9 ≈ 静态轻微可见） */
+    const val KEY_BORDER_STRENGTH = "home_handle_glass_border_strength"
+
+    /** 光边强度上限与默认值 */
+    const val BORDER_STRENGTH_MAX = 20
+    const val BORDER_STRENGTH_DEFAULT = 9
+
     /** 参数 key 前缀 */
     const val PREFIX = "home_handle_glass_"
 
@@ -50,6 +60,14 @@ object GlassSettings {
         Param("background_opacity", "背景不透明度", 0, 200, 53),
     )
 
+    /** 光边强度滑条（prefKey == KEY_BORDER_STRENGTH），复用 GlassSlider 渲染 */
+    val borderStrength = Param(
+        "border_strength", "光边不透明度 %",
+        0, BORDER_STRENGTH_MAX, BORDER_STRENGTH_DEFAULT,
+    )
+
     /** 参数 key 是否属于液态玻璃配置 */
-    fun isGlassKey(key: String): Boolean = key == KEY_ENABLED || key.startsWith(PREFIX)
+    fun isGlassKey(key: String): Boolean =
+        key == KEY_ENABLED || key == KEY_BORDER_ENABLED || key == KEY_BORDER_STRENGTH ||
+            key.startsWith(PREFIX)
 }

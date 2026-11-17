@@ -53,6 +53,8 @@ object DefaultSettings {
 
         // 液态玻璃（默认开启）
         GlassSettings.KEY_ENABLED to true,
+        GlassSettings.KEY_BORDER_ENABLED to 1,
+        GlassSettings.KEY_BORDER_STRENGTH to GlassSettings.BORDER_STRENGTH_DEFAULT,
         "home_handle_glass_luminance" to 0,
         "home_handle_glass_saturation" to 0,
         "home_handle_glass_brightness" to 0,

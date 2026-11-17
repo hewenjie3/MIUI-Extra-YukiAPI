@@ -606,12 +606,26 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
     val values = remember {
         GlassSettings.params.associateWith { p -> mutableStateOf(prefs.getInt(p.prefKey, p.def)) }
     }
+    var borderEnabled by remember {
+        mutableStateOf(prefs.getInt(GlassSettings.KEY_BORDER_ENABLED, 1) != 0)
+    }
+    val borderStrength = remember {
+        mutableStateOf(
+            prefs.getInt(
+                GlassSettings.KEY_BORDER_STRENGTH, GlassSettings.BORDER_STRENGTH_DEFAULT
+            )
+        )
+    }
 
     fun resetDefaults() {
         GlassSettings.params.forEach { p ->
             prefs.put(p.prefKey, p.def)
             values[p]?.value = p.def
         }
+        prefs.put(GlassSettings.KEY_BORDER_ENABLED, 1)
+        prefs.put(GlassSettings.KEY_BORDER_STRENGTH, GlassSettings.BORDER_STRENGTH_DEFAULT)
+        borderEnabled = true
+        borderStrength.value = GlassSettings.BORDER_STRENGTH_DEFAULT
         PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
     }
 
@@ -626,6 +640,24 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
                     onCommit = { put(p.prefKey, state.value) },
                 )
             }
+        }
+        SectionCard("柔光玻璃光边") {
+            SwitchRow("启用光边（随明暗自适应）", borderEnabled) {
+                borderEnabled = it
+                put(GlassSettings.KEY_BORDER_ENABLED, if (it) 1 else 0)
+            }
+            GlassSlider(
+                param = GlassSettings.borderStrength,
+                value = borderStrength.value,
+                onValueChange = { borderStrength.value = it },
+                onCommit = { put(GlassSettings.KEY_BORDER_STRENGTH, borderStrength.value) },
+            )
+            Text(
+                text = "顶部镜面高光 + 底部内阴影（光源固定在屏幕上方），圆角端部自然形成短光带；" +
+                    "数值为高光不透明度百分比（默认 9），0 关闭，明暗自动插值。",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
         SectionCard("背景采样") {
             GlassSettings.params.filter { it.slot < 0 }.forEach { p ->

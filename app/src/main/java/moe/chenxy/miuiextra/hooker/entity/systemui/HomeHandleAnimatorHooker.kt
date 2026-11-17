@@ -7,11 +7,15 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Insets
+import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.RectF
+import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -36,6 +40,7 @@ import moe.chenxy.miuiextra.utils.ChenUtils
 import moe.chenxy.miuiextra.utils.GlassSettings
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import java.lang.reflect.Field
 
 
 object HomeHandleAnimatorHooker {
@@ -52,6 +57,209 @@ object HomeHandleAnimatorHooker {
 
     /** 玻璃开启时药丸保留的底色透明度，0 表示完全交给原生材质 */
     private const val GLASS_TINT_ALPHA = 0
+
+    /** 主配置文件组名（与 onHook 内 mainPrefs 同源） */
+    private const val MAIN_PREFS_GROUP = "chen_main_settings"
+
+    /** 发丝级光边宽度：官方 Middle 为 0.8dp，小药丸降到 0.6dp 避免突兀 */
+    private const val GLASS_EDGE_WIDTH_DP = 0.6f
+
+    /** 光边开关、基准不透明度（0-1，由设置页百分比得出）与深色程度（0 浅 - 1 深） */
+    @Volatile
+    private var glassEdgeEnabled = false
+
+    @Volatile
+    private var glassEdgeBaseAlpha = 0.09f
+
+    @Volatile
+    private var glassEdgeDarkIntensity = 0f
+
+    /** 药丸几何字段（NavigationHandle 公共字段，安装 onDraw hook 时缓存） */
+    private var pillRectField: Field? = null
+    private var pillRadiusField: Field? = null
+
+    private val glassEdgeHighlightPaint = Paint().apply {
+        isAntiAlias = true
+        style = Paint.Style.STROKE
+    }
+
+    private val glassEdgeShadowPaint = Paint().apply {
+        isAntiAlias = true
+        style = Paint.Style.STROKE
+        color = Color.BLACK
+    }
+
+    /** 圆柱体着色：顶面受光填充 + 底部地面反光 */
+    private val glassEdgeFillPaint = Paint().apply {
+        isAntiAlias = true
+        style = Paint.Style.FILL
+    }
+
+    private val glassEdgeBouncePaint = Paint().apply {
+        isAntiAlias = true
+        style = Paint.Style.STROKE
+    }
+
+    /** 渐变缓存：仅药丸高度/明暗/不透明度变化时重建，避免每帧分配 */
+    private var glassEdgeHighlightGradient: LinearGradient? = null
+    private var glassEdgeShadowGradient: LinearGradient? = null
+    private var glassEdgeFillGradient: LinearGradient? = null
+    private var glassEdgeBounceGradient: LinearGradient? = null
+    private var glassEdgeCacheH = -1f
+    private var glassEdgeCacheDark = -1f
+    private var glassEdgeCacheAlpha = -1f
+
+    /** 按设置页开关/强度刷新光边；强度即顶部高光不透明度百分比 */
+    private fun updateGlassEdge(view: View) {
+        val enabled =
+            XposedRuntime.prefInt(MAIN_PREFS_GROUP, GlassSettings.KEY_BORDER_ENABLED, 1) != 0
+        val strength = XposedRuntime.prefInt(
+            MAIN_PREFS_GROUP,
+            GlassSettings.KEY_BORDER_STRENGTH,
+            GlassSettings.BORDER_STRENGTH_DEFAULT,
+        ).coerceIn(0, GlassSettings.BORDER_STRENGTH_MAX)
+        glassEdgeEnabled = enabled && strength > 0
+        glassEdgeBaseAlpha = strength / 100f
+        glassEdgeHighlightGradient = null
+        glassEdgeShadowGradient = null
+        glassEdgeFillGradient = null
+        glassEdgeBounceGradient = null
+        view.invalidate()
+    }
+
+    /**
+     * 单向镜面倒角：顶部一条镜面高光 + 底部一条内阴影。
+     * 光源固定在屏幕上方，渐变沿药丸高度方向，圆角端部自然形成短光带（棱角感）。
+     */
+    private fun drawGlassEdge(canvas: Canvas, view: View) {
+        val rect = pillRectField?.get(view) as? RectF ?: return
+        val radius = pillRadiusField?.getFloat(view) ?: return
+        val width = rect.width()
+        val height = rect.height()
+        if (width <= 0f || height <= 0f || radius <= 0f) return
+
+        val base = glassEdgeBaseAlpha
+        val dark = glassEdgeDarkIntensity.coerceIn(0f, 1f)
+        if (glassEdgeHighlightGradient == null ||
+            abs(height - glassEdgeCacheH) > 2f ||
+            abs(dark - glassEdgeCacheDark) > 0.05f || abs(base - glassEdgeCacheAlpha) > 0.005f
+        ) {
+            glassEdgeCacheH = height
+            glassEdgeCacheDark = dark
+            glassEdgeCacheAlpha = base
+            fun whiteAlpha(value: Float): Int {
+                val alpha = value.coerceIn(0f, 1f)
+                return ((alpha * 255f).toInt().coerceIn(0, 255) shl 24) or 0x00FFFFFF
+            }
+            fun blackAlpha(value: Float): Int {
+                val alpha = value.coerceIn(0f, 1f)
+                return (alpha * 255f).toInt().coerceIn(0, 255) shl 24
+            }
+            // 深色下镜面略强、内阴影减弱，保持整体对比稳定
+            val highlight = base * (0.9f + 0.35f * dark)
+            val shadow = base * (1.2f - 0.45f * dark)
+            glassEdgeHighlightGradient = LinearGradient(
+                0f, 0f, 0f, height,
+                intArrayOf(whiteAlpha(highlight), whiteAlpha(highlight * 0.45f), whiteAlpha(0f)),
+                floatArrayOf(0f, 0.35f, 0.7f),
+                Shader.TileMode.CLAMP,
+            )
+            glassEdgeShadowGradient = LinearGradient(
+                0f, 0f, 0f, height,
+                intArrayOf(blackAlpha(0f), blackAlpha(shadow * 0.7f), blackAlpha(shadow)),
+                floatArrayOf(0.4f, 0.85f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+            // 双峰顶面受光：主光带（12%）→ 通透窗口（36%）→ 次级反射（54%），76% 处归零
+            val fillPeak = base * 0.45f
+            glassEdgeFillGradient = LinearGradient(
+                0f, 0f, 0f, height,
+                intArrayOf(
+                    whiteAlpha(fillPeak * 0.55f),
+                    whiteAlpha(fillPeak),
+                    whiteAlpha(fillPeak * 0.16f),
+                    whiteAlpha(fillPeak * 0.58f),
+                    whiteAlpha(0f),
+                ),
+                floatArrayOf(0f, 0.12f, 0.36f, 0.54f, 0.76f),
+                Shader.TileMode.CLAMP,
+            )
+            // 底部地面反光：80% 高度后渐亮，形成“玻璃棒坐在光上”的厚度线索
+            glassEdgeBounceGradient = LinearGradient(
+                0f, 0f, 0f, height,
+                intArrayOf(whiteAlpha(0f), whiteAlpha(base * 0.33f)),
+                floatArrayOf(0.8f, 1f),
+                Shader.TileMode.CLAMP,
+            )
+        }
+        val highlightGradient = glassEdgeHighlightGradient ?: return
+        val shadowGradient = glassEdgeShadowGradient ?: return
+        val fillGradient = glassEdgeFillGradient ?: return
+        val bounceGradient = glassEdgeBounceGradient ?: return
+        val strokeWidth = (GLASS_EDGE_WIDTH_DP * view.resources.displayMetrics.density)
+            .coerceAtLeast(1f)
+
+        // 同心圆角 + 全内缩：描边外缩多少，半径就同步减多少，端部才不会被轮廓裁半
+        val maxInset = (minOf(width, height) / 2f - 0.5f).coerceAtLeast(0f)
+        val highlightInset = (strokeWidth * 0.75f).coerceAtMost(maxInset)
+        val highlightRadius = (radius - highlightInset).coerceAtLeast(0f)
+        val shadowInset = (highlightInset + strokeWidth).coerceAtMost(maxInset)
+        val shadowRadius = (radius - shadowInset).coerceAtLeast(0f)
+
+        canvas.save()
+        canvas.translate(rect.left, rect.top)
+        // 圆柱体着色：顶面受光填充（clipped by clipToOutline 到药丸轮廓）
+        glassEdgeFillPaint.shader = fillGradient
+        glassEdgeFillPaint.alpha = 255
+        canvas.drawRoundRect(0f, 0f, width, height, radius, radius, glassEdgeFillPaint)
+        glassEdgeHighlightPaint.shader = highlightGradient
+        glassEdgeHighlightPaint.strokeWidth = strokeWidth
+        // 直边完整亮度，两端圆弧曲率视觉增亮，按 −5% 补偿
+        glassEdgeHighlightPaint.alpha = 255
+        val capWidth = radius.coerceIn(0f, width / 2f)
+        canvas.save()
+        canvas.clipRect(capWidth, 0f, width - capWidth, height)
+        canvas.drawRoundRect(
+            highlightInset, highlightInset, width - highlightInset, height - highlightInset,
+            highlightRadius, highlightRadius, glassEdgeHighlightPaint
+        )
+        canvas.restore()
+        glassEdgeHighlightPaint.alpha = 242
+        canvas.save()
+        canvas.clipRect(0f, 0f, capWidth, height)
+        canvas.drawRoundRect(
+            highlightInset, highlightInset, width - highlightInset, height - highlightInset,
+            highlightRadius, highlightRadius, glassEdgeHighlightPaint
+        )
+        canvas.restore()
+        canvas.save()
+        canvas.clipRect(width - capWidth, 0f, width, height)
+        canvas.drawRoundRect(
+            highlightInset, highlightInset, width - highlightInset, height - highlightInset,
+            highlightRadius, highlightRadius, glassEdgeHighlightPaint
+        )
+        canvas.restore()
+        glassEdgeHighlightPaint.alpha = 255
+
+        // 内阴影与高光严格同心，再内缩一个线宽
+        glassEdgeShadowPaint.shader = shadowGradient
+        glassEdgeShadowPaint.strokeWidth = strokeWidth
+        canvas.drawRoundRect(
+            shadowInset, shadowInset, width - shadowInset, height - shadowInset,
+            shadowRadius, shadowRadius, glassEdgeShadowPaint
+        )
+        // 底部地面反光：1px，紧贴内阴影，提供玻璃厚度线索
+        val bounceInset = shadowInset + strokeWidth * 0.5f + 0.5f
+        val bounceRadius = (radius - bounceInset).coerceAtLeast(0f)
+        glassEdgeBouncePaint.shader = bounceGradient
+        glassEdgeBouncePaint.strokeWidth = 1f
+        glassEdgeBouncePaint.alpha = 255
+        canvas.drawRoundRect(
+            bounceInset, bounceInset, width - bounceInset, height - bounceInset,
+            bounceRadius, bounceRadius, glassEdgeBouncePaint
+        )
+        canvas.restore()
+    }
 
     /** 系统 notification_glass_params_normal（42 项），所有可调参数都以它为基准。 */
     private val GLASS_BASELINE = floatArrayOf(
@@ -329,6 +537,11 @@ object HomeHandleAnimatorHooker {
                 savedPaintAlpha = -1
             }
             glassApplied = false
+            glassEdgeEnabled = false
+            glassEdgeHighlightGradient = null
+            glassEdgeShadowGradient = null
+            glassEdgeFillGradient = null
+            glassEdgeBounceGradient = null
             view.invalidateOutline()
             view.invalidate()
         }
@@ -342,6 +555,7 @@ object HomeHandleAnimatorHooker {
                 if (glassApplied) clearHomeHandleGlass(view)
                 return
             }
+            updateGlassEdge(view)
             val paint = runCatching { Reflect.getObjectField(view, "mPaint") as? Paint }.getOrNull()
             val params = buildGlassParams { key, def -> mainPrefs.getInt(key, def) }
             val refractionBlur = mainPrefs.getInt(GlassSettings.PREFIX + "refraction_blur", 0)
@@ -1287,6 +1501,16 @@ object HomeHandleAnimatorHooker {
                     parameterTypes = arrayOf(Float::class.javaPrimitiveType!!)
                 ).intercept { chain ->
                     val result = chain.proceed()
+                    // 明暗程度连续作用于光边透明度，避免切换瞬间跳变
+                    val dark = (chain.args.getOrNull(0) as? Float ?: 0f).coerceIn(0f, 1f)
+                    if (abs(dark - glassEdgeDarkIntensity) > 0.05f) {
+                        glassEdgeDarkIntensity = dark
+                        glassEdgeHighlightGradient = null
+                        glassEdgeShadowGradient = null
+                        glassEdgeFillGradient = null
+                        glassEdgeBounceGradient = null
+                        if (glassApplied && homeHandleReady) mHomeHandle.invalidate()
+                    }
                     if (glassApplied && homeHandleReady) {
                         runCatching {
                             (Reflect.getObjectField(mHomeHandle, "mPaint") as? Paint)?.alpha =
@@ -1298,6 +1522,29 @@ object HomeHandleAnimatorHooker {
             }.onFailure {
                 Log.w("Art_Chen", "[HH] hook NavigationHandle.setDarkIntensity failed: $it")
             }
+
+            // 官方光边 API 以 View 矩形为路径，而药丸在全宽 View 内居中，
+            // 故在 onDraw 后按官方 Middle 参数在药丸路径上复刻双光源渐变光边
+            runCatching {
+                val onDraw = navHandleCls.declaredMethods.firstOrNull {
+                    it.name == "onDraw" &&
+                        it.parameterTypes.contentEquals(arrayOf<Class<*>>(Canvas::class.java))
+                } ?: error("NavigationHandle#onDraw(Canvas) not found")
+                pillRectField = Reflect.findField(navHandleCls, "mLastPillRect")
+                pillRadiusField = Reflect.findField(navHandleCls, "mLastPillRadius")
+                onDraw.isAccessible = true
+                onDraw.intercept { chain ->
+                    val result = chain.proceed()
+                    if (glassEdgeEnabled) {
+                        val self = chain.thisObject
+                        val canvas = chain.args.getOrNull(0) as? Canvas
+                        if (self is View && canvas != null && self.alpha > 0f) {
+                            runCatching { drawGlassEdge(canvas, self) }
+                        }
+                    }
+                    result
+                }
+            }.onFailure { Log.w("Art_Chen", "[HH] hook NavigationHandle.onDraw failed: $it") }
         }
 
         val visCtrlCls = Reflect.loadClassOrNull(
