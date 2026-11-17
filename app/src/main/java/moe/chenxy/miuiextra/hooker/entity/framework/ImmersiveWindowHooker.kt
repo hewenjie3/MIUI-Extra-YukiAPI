@@ -98,10 +98,24 @@ object ImmersiveWindowHooker {
             insetsStateCls, "sourceAt", parameterTypes = arrayOf(Int::class.javaPrimitiveType!!)
         )
         val getType: Method = Reflect.findMethod(insetsSourceCls, "getType", paramCount = 0)
+        val getFrame: Method = Reflect.findMethod(insetsSourceCls, "getFrame", paramCount = 0)
         val setFrame: Method = Reflect.findMethod(
             insetsSourceCls, "setFrame", parameterTypes = arrayOf(Rect::class.java)
         )
         val emptyRect = Rect()
+
+        /** 导航栏源是否仍占位；已为空（如应用本就沉浸）时无需复制 InsetsState */
+        fun hasNavigationBarPlaceholder(state: Any): Boolean {
+            var i = sourceSize.invoke(state) as Int
+            while (i-- > 0) {
+                val source = sourceAt.invoke(state, i) ?: continue
+                if (getType.invoke(source) as Int == navBarsType) {
+                    val frame = getFrame.invoke(source) as? Rect ?: continue
+                    if (!frame.isEmpty) return true
+                }
+            }
+            return false
+        }
 
         val getInsetsState: Method = Reflect.findMethod(
             windowStateCls,
@@ -122,6 +136,8 @@ object ImmersiveWindowHooker {
             ) {
                 return@intercept state
             }
+            // 导航栏源已不占位时直接复用原 state，避免一次无意义的 InsetsState 深拷贝
+            if (!hasNavigationBarPlaceholder(state)) return@intercept state
 
             val copy = copyCtor.newInstance(state, true)
             var i = sourceSize.invoke(copy) as Int

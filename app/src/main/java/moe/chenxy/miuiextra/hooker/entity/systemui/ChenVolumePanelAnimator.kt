@@ -256,6 +256,11 @@ object ChenVolumePanelAnimator {
                     view.scaleX = 1f - value / (shift * 15)
                     view.scaleY = 1f - value / (shift * 15)
                 }
+                // 位移模式：显式复位缩放，避免从拉伸/缩放模式切换后残留中间缩放值
+                else -> {
+                    view.scaleX = 1f
+                    view.scaleY = 1f
+                }
             }
             view.translationY = value
         }

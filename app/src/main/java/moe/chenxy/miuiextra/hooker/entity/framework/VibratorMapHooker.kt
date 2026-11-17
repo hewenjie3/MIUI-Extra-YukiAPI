@@ -26,6 +26,11 @@ object VibratorMapHooker {
         Reflect.loadClass("android.os.vibrator.PrebakedSegment")
     }
 
+    /** android.os.VibrationEffect$Composed（隐藏类），HyperOS4 预置振动 step 内持有 */
+    private val composedClass by lazy {
+        Reflect.loadClass("android.os.VibrationEffect\$Composed")
+    }
+
     private val longType = java.lang.Long.TYPE
     private val floatType = java.lang.Float.TYPE
 
@@ -230,13 +235,16 @@ object VibratorMapHooker {
             .coerceIn(0, 2).toLong()
 
     private fun mapMillisRangeToID(millis: Long): Long {
-        // Default to VibrationEffect.CLICK
+        // Default to VibrationEffect.CLICK；脏配置（非数字）时回落到内置默认值
+        fun pref(key: String, def: String): Long =
+            getString(vibratorPrefs, key, def)?.toLongOrNull() ?: def.toLong()
+
         return when (millis) {
-            in 1..10 -> getString(vibratorPrefs, "map_range_1_10", "5")!!.toLong()
-            in 11..20 -> getString(vibratorPrefs, "map_range_11_20", "7")!!.toLong()
-            in 21..40 -> getString(vibratorPrefs, "map_range_21_40", "8")!!.toLong()
-            in 41..70 -> getString(vibratorPrefs, "map_range_41_70", "3")!!.toLong()
-            in 71..500 -> getString(vibratorPrefs, "map_range_71_500", "1")!!.toLong()
+            in 1..10 -> pref("map_range_1_10", "5")
+            in 11..20 -> pref("map_range_11_20", "7")
+            in 21..40 -> pref("map_range_21_40", "8")
+            in 41..70 -> pref("map_range_41_70", "3")
+            in 71..500 -> pref("map_range_71_500", "1")
             else -> VibrationEffect.EFFECT_CLICK.toLong()
         }
     }
@@ -276,7 +284,6 @@ object VibratorMapHooker {
         if (stepInstance == null) return emptyList()
         val result = ArrayList<Any>(4)
         try {
-            val composedClass = Reflect.loadClass("android.os.VibrationEffect\$Composed")
             var clazz: Class<*>? = stepInstance.javaClass
             while (clazz != null) {
                 clazz.declaredFields.forEach { field ->
@@ -298,14 +305,19 @@ object VibratorMapHooker {
         return result
     }
 
+    /** 上次解析所用的配置快照；配置未变化时跳过重解析 */
+    private var mEffectMapSource: Set<String>? = null
+
     private fun initEffectMap() {
-        mEffectMap.clear()
         val set = getStringSet(vibratorEffectPrefs, "chen_vibrator_effect_map_list")
-        if (set != null) {
-            for (str in set) {
-                val arr = str.split(",")
-                mEffectMap[arr[0].toInt()] = arr[1].toInt()
-            }
+        if (set == mEffectMapSource) return
+        mEffectMapSource = set
+        mEffectMap.clear()
+        set?.forEach { str ->
+            val parts = str.split(",")
+            val from = parts.getOrNull(0)?.toIntOrNull() ?: return@forEach
+            val to = parts.getOrNull(1)?.toIntOrNull() ?: return@forEach
+            mEffectMap[from] = to
         }
     }
 

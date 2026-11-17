@@ -179,6 +179,7 @@ object HomeHandleAnimatorHooker {
         // 输入监听/解锁广播只注册一次：导航栏可能构造多个 NavigationBarInflaterView，
         // 重复注册会让每个触摸事件被处理 3 次，引发透明度/缩放动画互相打断（偶发状态异常）。
         var inputListenerRegistered = false
+        var userPresentReceiverRegistered = false
 
         var topActivityObserver: Any? = null
 
@@ -775,7 +776,6 @@ object HomeHandleAnimatorHooker {
         var baseX = -1f
         var baseY = -1f
 
-        val isBoostMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
         // Cache Screen Height. IPC is expensive
         var screenRealHeight: Int
         var screenHeight: Int
@@ -800,7 +800,7 @@ object HomeHandleAnimatorHooker {
                 }
                 // obtain the event to local runnable to fix the race condition
                 val motionEvent = MotionEvent.obtain(inputEvent)
-                mHandler?.post {
+                val posted = mHandler?.post {
                     if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN
                         && (systemHandleHidden || isHidden
                                 // 未同步到系统隐藏状态时（hook 不可用）回退到 alpha 判据
@@ -812,11 +812,13 @@ object HomeHandleAnimatorHooker {
                         // MODIFIED: 不再仅用 mHomeHandle.alpha == 0f 判定——该 alpha 由 MIUI
                         //  HomeHandleVisibilityController 与模块共同写入，会误把正常点击丢弃
                         //  （表现为「点击小白条无响应」）；仅在本模块未能同步系统状态时回退用它。
+                        motionEvent.recycle()
                         return@post
                     }
 
                     if (disableHomeHandleMovement && motionEvent.actionMasked == MotionEvent.ACTION_MOVE) {
                         // drop if disable home handle movement
+                        motionEvent.recycle()
                         return@post
                     }
 
@@ -860,8 +862,10 @@ object HomeHandleAnimatorHooker {
                     if (motionEvent.actionMasked == MotionEvent.ACTION_MOVE && motionTriggered) {
                         cancelHomeHandleXYAnim()
                         if (followEnabled && orientation == 0) {
-                            // Turbo 跟手系数 1.0（1:1 完全跟手），普通模式 0.45
-                            val factorY = if (isBoostMode) 1.0f else 0.45f
+                            // Turbo 跟手系数 1.0（1:1 完全跟手），普通模式 0.45；实时读取以支持运行中切换
+                            val factorY =
+                                if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)) 1.0f
+                                else 0.45f
                             val factorX = 0.45f
                             // MODIFIED: 行程上限需同时容纳跟手行程与自定义负向偏移，
                             //  否则设置 -200 偏移时跟手阶段最多只能到 -160，松手后又跳到 -200。
@@ -892,9 +896,9 @@ object HomeHandleAnimatorHooker {
                         }
                     }
                     motionEvent.recycle()
-                } ?: {
-                    motionEvent.recycle()
-                }
+                } ?: false
+                // post 失败（Handler 为空 / Looper 正在退出）时 runnable 不会执行，需在此回收
+                if (!posted) motionEvent.recycle()
             }
         }
 
@@ -944,17 +948,9 @@ object HomeHandleAnimatorHooker {
                     updateSettings()
                     mContext?.let { registerLiveSync(it) }
 
-                    // MODIFIED: 只注册一次，避免多个 NavigationBarInflaterView 导致事件重复处理
-                    if (!inputListenerRegistered) {
-                        if (ChenInputEventDispatcher.isInited()) {
-                            ChenInputEventDispatcher.registerInputEventListener(object : ChenInputEventListener {
-                                override fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
-                                    onInputEvent(inputEvent, fromRelay)
-                                }
-                            })
-                            Log.w("Art_Chen", "ChenInputEventDispatcher registered!")
-                        }
-
+                    // MODIFIED: 只注册一次，避免多个 NavigationBarInflaterView 导致事件重复处理。
+                    //  解锁广播与输入监听分别置位：dispatcher 首次初始化失败后，后续 inflate 仍能补注册输入监听。
+                    if (!userPresentReceiverRegistered) {
                         val eventListener = object : BroadcastReceiver() {
                             override fun onReceive(p0: Context?, p1: Intent?) {
                                 if (p1?.action == Intent.ACTION_USER_PRESENT) onUserPresent()
@@ -963,7 +959,16 @@ object HomeHandleAnimatorHooker {
 
                         val eventFilter = IntentFilter(Intent.ACTION_USER_PRESENT)
                         mContext!!.registerReceiver(eventListener, eventFilter)
+                        userPresentReceiverRegistered = true
+                    }
+                    if (!inputListenerRegistered && ChenInputEventDispatcher.isInited()) {
+                        ChenInputEventDispatcher.registerInputEventListener(object : ChenInputEventListener {
+                            override fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
+                                onInputEvent(inputEvent, fromRelay)
+                            }
+                        })
                         inputListenerRegistered = true
+                        Log.w("Art_Chen", "ChenInputEventDispatcher registered!")
                     }
                 } catch (t: Throwable) {
                     Log.e("Art_Chen", "[HomeHandleAnimatorHooker] NavigationBarInflaterView ctor hook failed: $t")
@@ -1376,16 +1381,19 @@ object HomeHandleAnimatorHooker {
 
     private var sRealSizes = arrayOfNulls<Point>(2)
     private fun getScreenRealHeight(context: Context): Int {
-        var orientation = context.resources?.configuration?.orientation
-        orientation = if (orientation == 1) 0 else 1
-        if (sRealSizes[orientation] == null) {
+        val horizontal = context.resources?.configuration?.orientation == 1
+        val index = if (horizontal) 0 else 1
+        sRealSizes[index]?.let { return it.y }
+        return runCatching {
             val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+            @Suppress("DEPRECATION")
             val display = windowManager.defaultDisplay
             val point = Point()
+            @Suppress("DEPRECATION")
             display.getRealSize(point)
-            sRealSizes[orientation] = point
-        }
-        return sRealSizes[orientation]?.y ?: getScreenRealHeight(context)
+            sRealSizes[index] = point
+            point.y
+        }.getOrDefault(0)
     }
 
 

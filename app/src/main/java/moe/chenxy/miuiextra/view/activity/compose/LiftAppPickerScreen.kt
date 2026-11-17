@@ -37,7 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.channels.Channel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +95,13 @@ private fun loadLaunchableApps(context: Context): List<AppEntry> {
 fun LiftAppPickerScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE) }
-    val scope = rememberCoroutineScope()
+    // 串行落盘队列：连续勾选时保证写入/广播顺序与点击顺序一致
+    val saveQueue = remember { Channel<Set<String>>(Channel.UNLIMITED) }
+    LaunchedEffect(Unit) {
+        for (selection in saveQueue) {
+            withContext(Dispatchers.IO) { saveSelected(context, selection) }
+        }
+    }
     // 图标异步加载 + 内存缓存，避免列表滚动时在主线程解码图标造成掉帧
     val iconCache = remember { LruCache<String, Bitmap>(64) }
     var selected by remember { mutableStateOf(loadSelected(prefs)) }
@@ -112,7 +118,7 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
         val next = if (pkg in selected) selected - pkg else selected + pkg
         selected = next
         // 落盘与广播放在 IO，避免 checkbox 点击时主线程同步写文件卡顿
-        scope.launch { withContext(Dispatchers.IO) { saveSelected(context, next) } }
+        saveQueue.trySend(next)
     }
 
     // 已勾选应用置顶，其余按名称排序

@@ -35,13 +35,8 @@ object PrefsLiveSync {
                 prefs.javaClass.getDeclaredField("mFile").apply { isAccessible = true }.get(prefs)
             }.getOrNull() as? java.io.File
             makeReadable(file)
-            android.util.Log.w(
-                "Art_Chen",
-                "[PrefsSync] app prefs file=$file othersReadable=${runCatching { file?.setReadable(true, false) }.getOrNull()}"
-            )
             val encoded = HashMap<String, String>(prefs.all.size.coerceAtLeast(16))
             prefs.all.forEach { (k, v) -> encoded[k] = encodeValue(v) }
-            android.util.Log.w("Art_Chen", "[PrefsSync] sending broadcast, name=$prefsName, keys=${encoded.size}")
             context.sendBroadcast(
                 Intent(ACTION_PREFS_CHANGED)
                     .putExtra(EXTRA_PREFS_NAME, prefsName)

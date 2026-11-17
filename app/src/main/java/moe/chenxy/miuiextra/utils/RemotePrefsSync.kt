@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
+import java.util.concurrent.Executors
 
 /**
  * 把模块 App 的配置实时镜像到 libxposed 框架的远程 SharedPreferences。
@@ -37,6 +38,9 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
     @Volatile
     private var initialized = false
 
+    /** 单线程串行推送：监听回调在主线程，跨进程 commit 必须移出主线程且保持写入顺序 */
+    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "RemotePrefsSync") }
+
     fun init(context: Context) {
         if (initialized) return
         initialized = true
@@ -46,7 +50,7 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         GROUPS.forEach { group ->
             val prefs = context.getSharedPreferences(group, Context.MODE_PRIVATE)
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, _ ->
-                push(group, changed)
+                worker.execute { push(group, changed) }
             }
             listeners.add(listener)
             prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -56,7 +60,7 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
     override fun onServiceBind(service: XposedService) {
         this.service = service
         Log.i(TAG, "[RemotePrefs] libxposed service bound")
-        pushAll()
+        worker.execute { pushAll() }
     }
 
     override fun onServiceDied(service: XposedService) {
@@ -73,7 +77,6 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
     private fun push(group: String, prefs: SharedPreferences) {
         val service = service
         val values = prefs.all
-        Log.i(TAG, "[RemotePrefs] push $group keys=${values.size} service=${service != null}")
         if (service == null) return
         if (values.isEmpty()) return
         runCatching {
@@ -89,7 +92,6 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
                 }
             }
             editor.commit()
-            Log.i(TAG, "[RemotePrefs] commit $group ok")
         }.onFailure { Log.w(TAG, "[RemotePrefs] sync $group failed", it) }
     }
 }
