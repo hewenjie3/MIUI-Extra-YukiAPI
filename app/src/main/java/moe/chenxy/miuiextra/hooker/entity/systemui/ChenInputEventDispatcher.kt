@@ -238,12 +238,17 @@ object ChenInputEventDispatcher {
      */
     private fun dispatchDedup(inputEvent: InputEvent, fromRelay: Boolean) {
         if (inputEvent is MotionEvent) {
-            val key = inputEvent.eventTime * 8 + inputEvent.actionMasked
-            synchronized(recentKeys) {
-                if (recentKeys.contains(key)) return
-                recentKeys.addLast(key)
-                while (recentKeys.size > 32) {
-                    recentKeys.removeFirst()
+            val action = inputEvent.actionMasked
+            // 终止事件不参与去重：重复的 UP/CANCEL 只是幂等松手，
+            // 而任意一路被去重掉都会让按下态无法回落（双通道去重必须保证松手一定送达）。
+            if (action != MotionEvent.ACTION_UP && action != MotionEvent.ACTION_CANCEL) {
+                val key = inputEvent.eventTime * 8 + action
+                synchronized(recentKeys) {
+                    if (recentKeys.contains(key)) return
+                    recentKeys.addLast(key)
+                    while (recentKeys.size > 32) {
+                        recentKeys.removeFirst()
+                    }
                 }
             }
         }

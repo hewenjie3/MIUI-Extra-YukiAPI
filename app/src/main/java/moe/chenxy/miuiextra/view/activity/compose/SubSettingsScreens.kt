@@ -641,8 +641,8 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
                 )
             }
         }
-        SectionCard("柔光玻璃光边") {
-            SwitchRow("启用光边（随明暗自适应）", borderEnabled) {
+        SectionCard("柔光玻璃镜面") {
+            SwitchRow("启用镜面层（随明暗自适应）", borderEnabled) {
                 borderEnabled = it
                 put(GlassSettings.KEY_BORDER_ENABLED, if (it) 1 else 0)
             }
