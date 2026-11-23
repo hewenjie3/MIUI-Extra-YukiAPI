@@ -108,10 +108,8 @@ object DefaultSettings {
     fun defaultString(key: String, def: String): String =
         defaultOf(key) as? String ?: def
 
-    /** 仅全新安装（主配置为空）时写入默认值，避免影响已有用户的震动等配置。 */
+    /** 补齐缺失键的出厂默认值，不覆盖用户已有配置（保证设置页初值与 Hook 兜底一致）。 */
     fun seedIfNeeded(context: Context) {
-        val main = context.getSharedPreferences(MAIN, Context.MODE_PRIVATE)
-        if (main.all.isNotEmpty()) return
         val groups = listOf(MAIN to MAIN_DEFAULTS, VIBRATOR to VIBRATOR_DEFAULTS, VIBRATOR_EFFECT to VIBRATOR_EFFECT_DEFAULTS)
         groups.forEach { (name, values) ->
             if (seed(context, name, values)) PrefsLiveSync.notifyChanged(context, name)
@@ -120,9 +118,10 @@ object DefaultSettings {
 
     private fun seed(context: Context, name: String, values: Map<String, Any>): Boolean {
         val prefs: SharedPreferences = context.getSharedPreferences(name, Context.MODE_PRIVATE)
-        if (prefs.all.isNotEmpty()) return false
+        val missing = values.filterKeys { !prefs.contains(it) }
+        if (missing.isEmpty()) return false
         val editor = prefs.edit()
-        values.forEach { (key, value) ->
+        missing.forEach { (key, value) ->
             when (value) {
                 is Boolean -> editor.putBoolean(key, value)
                 is Int -> editor.putInt(key, value)

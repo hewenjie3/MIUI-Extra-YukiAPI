@@ -81,8 +81,18 @@ object ChenVolumePanelAnimator {
     private var animator: ValueAnimator? = null
     private var shift = 25f
 
+    /** VolumeUtil.performHapticFeedback(Handler, View, int)，步进触感热路径缓存 */
+    private var volumeHapticMethod: java.lang.reflect.Method? = null
+
     fun onHook() {
         loadPrefs()
+        // 提前解析官方震动入口，避免每档音量震动都做 Class.forName + 方法匹配
+        runCatching {
+            val util = Reflect.loadClass(
+                "com.android.systemui.miui.volume.VolumeUtil", classLoader
+            )
+            volumeHapticMethod = Reflect.findMethod(util, "performHapticFeedback", paramCount = 3)
+        }.onFailure { Log.w(TAG, "[VolumeHaptic] resolve VolumeUtil failed", it) }
         registerLiveSync()
 
         // 正常加减的方向由级别变化推导：performKeyAnimFromVolumeChange 的参数是「是否到达最大/最小」，
@@ -276,7 +286,7 @@ object ChenVolumePanelAnimator {
             if (controller == null) return
             val view = Reflect.getObjectField(controller, "mVolumeView") as? View ?: return
             val handler = Reflect.getObjectField(controller, "mWorkerHandler")
-            performStepHaptic(handler, view, "key")
+            performStepHaptic(handler, view)
         }.onFailure { Log.w(TAG, "[VolumeHaptic] key step haptic failed", it) }
     }
 
@@ -288,14 +298,14 @@ object ChenVolumePanelAnimator {
             val handler = outer?.let { c ->
                 runCatching { Reflect.getObjectField(c, "mWorkerHandler") }.getOrNull()
             }
-            performStepHaptic(handler, view, "slider")
+            performStepHaptic(handler, view)
         }.onFailure { Log.w(TAG, "[VolumeHaptic] slider step haptic failed", it) }
     }
 
     /** 复用官方震动入口，触感与长按音量键一致 */
-    private fun performStepHaptic(handler: Any?, view: View, source: String) {
-        val util = Reflect.loadClass("com.android.systemui.miui.volume.VolumeUtil", classLoader)
-        Reflect.callStaticMethod(util, "performHapticFeedback", handler, view, EFFECT_STEP_HAPTIC)
+    private fun performStepHaptic(handler: Any?, view: View) {
+        val method = volumeHapticMethod ?: return
+        method.invoke(null, handler, view, EFFECT_STEP_HAPTIC)
     }
 
     /** 与官方 miui.systemui.util.VolumeUtils.progressToLevel 一致：progress(0..max) → 音量级别 */

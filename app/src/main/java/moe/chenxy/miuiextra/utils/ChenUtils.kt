@@ -11,14 +11,14 @@ class ChenUtils {
     companion object {
         private const val TAG = "Art_Chen"
 
-        /** Android 版本代号，含 Android 16(B)/17(C)，供各 Hooker 做 OS4 专属分支。 */
-        enum class AndroidVersion(val releaseCode: Int) {
-            C(17),
-            B(16),
-            V(15),
-            U(14),
-            T(13),
-            S(12),
+        /** Android 版本代号与对应 SDK_INT，供各 Hooker 做 OS4 专属分支。 */
+        enum class AndroidVersion(val sdkInt: Int) {
+            C(37),
+            B(36),
+            V(35),
+            U(34),
+            T(33),
+            S(32),
         }
 
         fun performVibrateAnyIndex(context: Context, id: Int) {
@@ -85,17 +85,8 @@ class ChenUtils {
         }
 
         fun isAboveAndroidVersion(version: AndroidVersion) : Boolean {
-            val releaseCode = VERSION.RELEASE_OR_CODENAME
-            val releaseCodeInt = try {
-                releaseCode.toInt()
-            } catch (e: Exception) {
-                -1
-            }
-
-            if (releaseCodeInt != -1) {
-                return releaseCodeInt >= version.releaseCode
-            }
-            return false
+            // RELEASE_OR_CODENAME 仅 API 34+ 存在，低版本访问会抛 NoSuchFieldError；统一使用 SDK_INT
+            return VERSION.SDK_INT >= version.sdkInt
         }
     }
 }

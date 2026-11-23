@@ -591,7 +591,7 @@ private fun StateCard(
 }
 
 /**
- * 液态玻璃参数页：拖动即时预览，松手写入并广播到 SystemUI。
+ * 液态玻璃参数页：拖动过程仅更新本地预览，松手后写入并广播到 SystemUI。
  */
 @Composable
 fun HomeHandleGlassScreen(onBack: () -> Unit) {

@@ -5,6 +5,8 @@ import moe.chenxy.miuiextra.utils.ChenUtils
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 import moe.chenxy.miuiextra.xposed.intercept
+import java.lang.reflect.Constructor
+import java.util.concurrent.ConcurrentHashMap
 
 object VibratorMapHooker {
     private val vibratorPrefs
@@ -30,6 +32,17 @@ object VibratorMapHooker {
     private val composedClass by lazy {
         Reflect.loadClass("android.os.VibrationEffect\$Composed")
     }
+
+    /** PrebakedSegment(effectId, shouldFallback, effectStrength) 构造器，振动热路径缓存 */
+    private val prebakedSegmentConstructor: Constructor<*> by lazy {
+        prebakedSegmentClass.getDeclaredConstructor(
+            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+            Int::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+    }
+
+    /** 各类 vibrator 实例是否支持 on(long, long, PrebakedSegment)（HyperOS4），按运行时类型缓存 */
+    private val prebakedOnSupportCache = ConcurrentHashMap<Class<*>, Boolean>()
 
     private val longType = java.lang.Long.TYPE
     private val floatType = java.lang.Float.TYPE
@@ -341,17 +354,15 @@ object VibratorMapHooker {
         // 它没有旧版 VibratorController 的 mNativeWrapper 字段，而是提供
         // on(long vibrationId, long stepId, PrebakedSegment) 入口，
         // 其内部最终调用 IVibrator#perform(effectId, effectStrength)，语义与旧 NativeWrapper#perform 一致
-        if (ChenUtils.hasMethodSignature(
+        val hasPrebakedOn = prebakedOnSupportCache.getOrPut(thiz.javaClass) {
+            ChenUtils.hasMethodSignature(
                 thiz.javaClass, "on", longType, longType, prebakedSegmentClass
             )
-        ) {
-            val segmentConstructor = prebakedSegmentClass.getDeclaredConstructor(
-                Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
-                Int::class.javaPrimitiveType
-            ).apply { isAccessible = true }
+        }
+        if (hasPrebakedOn) {
             // 参数顺序：effectId, shouldFallback, effectStrength
             val segment =
-                segmentConstructor.newInstance(effectId.toInt(), false, effectStrength.toInt())
+                prebakedSegmentConstructor.newInstance(effectId.toInt(), false, effectStrength.toInt())
             Reflect.callMethodExact(
                 thiz, "on",
                 arrayOf<Class<*>?>(longType, longType, prebakedSegmentClass),

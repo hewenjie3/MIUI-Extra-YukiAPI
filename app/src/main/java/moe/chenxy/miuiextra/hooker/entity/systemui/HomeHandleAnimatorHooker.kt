@@ -774,6 +774,7 @@ object HomeHandleAnimatorHooker {
         }
 
         fun animateZoomTo(scaleX: Float, scaleY: Float, duration: Long) {
+            if (!homeHandleReady) return
             if (!this::zoomXAnimator.isInitialized) {
                 zoomXAnimator = ValueAnimator()
                 zoomYAnimator = ValueAnimator()
@@ -811,6 +812,7 @@ object HomeHandleAnimatorHooker {
         }
 
         fun animateHomeHandleX(duration: Long, offset: Float) {
+            if (!homeHandleReady) return
             if (!this::xAnimator.isInitialized) {
                 xAnimator = ValueAnimator()
                 xAnimator.addUpdateListener {
@@ -833,6 +835,7 @@ object HomeHandleAnimatorHooker {
         }
 
         fun animateHomeHandleY(duration: Long, offset: Float) {
+            if (!homeHandleReady) return
             if (!this::yAnimator.isInitialized) {
                 yAnimator = ValueAnimator()
                 yAnimator.addUpdateListener {
@@ -891,6 +894,7 @@ object HomeHandleAnimatorHooker {
             1f - settingsFor(type).transDegree.toFloat() / 100f
 
         fun opacityHomeHandle(type: EventType) {
+            if (!homeHandleReady) return
             updateSettings()
 
             // MODIFIED: 系统要求隐藏、或模块自身处于沉浸隐藏(isHidden)时，不执行透明度动画（保持隐藏），
@@ -1060,6 +1064,8 @@ object HomeHandleAnimatorHooker {
         var screenRealHeight: Int
         var screenHeight: Int
         fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
+            // inflateLayout 之前 mHomeHandle 尚未赋值，直接丢弃避免 lateinit 未初始化崩溃
+            if (!homeHandleReady) return
             if (inputEvent is MotionEvent) {
                 // 仅过滤高频 MOVE。DOWN/UP/CANCEL 必须无条件投递：
                 // motionTriggered 由主线程更新，若在输入线程据此丢弃 UP，
@@ -1100,16 +1106,6 @@ object HomeHandleAnimatorHooker {
                             motionEvent.y > screenHeight
                         } else {
                             // on U, look like the real height - orig bar height is better
-
-                            // Remove useless logs
-//                                if (!isAboveU) {
-//                                    Log.v(
-//                                        "Art_Chen",
-//                                        "Screen Height incorrect to calculate nav bar height, using fallback, value: ${
-//                                            screenRealHeight - origBarHeight
-//                                        }"
-//                                    )
-//                                }
                             // MODIFIED: 触发区由 origBarHeight 扩大一倍——原 60px 过窄，
                             //  手指按在小白条偏上位置时 DOWN 被丢弃导致完全不跟手
                             motionEvent.y > screenRealHeight - origBarHeight * 2

@@ -351,7 +351,7 @@ fun MiuiExtraSettingsScreen(
             }
 
             Text(
-                text = "改动手势条与音量条后需重启 SystemUI；震动映射即时生效。",
+                text = "手势条改动需重启 SystemUI；音量条与震动映射即时生效。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
