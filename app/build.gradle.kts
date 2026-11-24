@@ -112,6 +112,8 @@ android {
     lint {
         abortOnError = true
         checkReleaseBuilds = false
+        // 显式绑定基线文件，避免 lint-baseline.xml 存在但从不生效
+        baseline = file("lint-baseline.xml")
     }
 
     packaging {
