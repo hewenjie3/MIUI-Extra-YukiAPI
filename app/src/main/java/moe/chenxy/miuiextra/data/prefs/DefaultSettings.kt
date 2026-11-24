@@ -128,6 +128,7 @@ object DefaultSettings {
                 is String -> editor.putString(key, value)
             }
         }
-        return editor.commit()
+        editor.apply()
+        return true
     }
 }

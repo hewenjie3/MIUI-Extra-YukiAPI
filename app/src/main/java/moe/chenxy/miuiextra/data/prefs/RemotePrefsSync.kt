@@ -45,8 +45,6 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         if (initialized) return
         initialized = true
         appContext = context.applicationContext
-        runCatching { XposedServiceHelper.registerListener(this) }
-            .onFailure { Log.w(TAG, "[RemotePrefs] register service listener failed", it) }
         GROUPS.forEach { group ->
             val prefs = context.getSharedPreferences(group, Context.MODE_PRIVATE)
             val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, _ ->
@@ -55,7 +53,22 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
             listeners.add(listener)
             prefs.registerOnSharedPreferenceChangeListener(listener)
         }
+        if (!bindServiceListener()) {
+            // 框架服务可能尚未就绪：延迟重试一次，避免镜像链路永久缺失
+            worker.execute {
+                Thread.sleep(2000L)
+                if (service == null && !bindServiceListener()) {
+                    Log.w(TAG, "[RemotePrefs] register service listener retry failed")
+                }
+            }
+        }
     }
+
+    /** 注册 libxposed 服务监听；失败时由调用方安排重试 */
+    private fun bindServiceListener(): Boolean =
+        runCatching { XposedServiceHelper.registerListener(this) }
+            .onFailure { Log.w(TAG, "[RemotePrefs] register service listener failed", it) }
+            .isSuccess
 
     override fun onServiceBind(service: XposedService) {
         this.service = service

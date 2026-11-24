@@ -1,5 +1,6 @@
 package moe.chenxy.miuiextra.hooker.framework
 
+import android.os.SystemClock
 import android.os.VibrationEffect
 import moe.chenxy.miuiextra.util.ChenUtils
 import moe.chenxy.miuiextra.xposed.Reflect
@@ -14,8 +15,12 @@ object VibratorMapHooker {
     private val vibratorEffectPrefs
         get() = XposedRuntime.remotePreferences("chen_vibrator_effect_settings")
 
+    @Volatile
     private var mLastPerformEffect: Long = 0
-    private val mEffectMap = HashMap<Int, Int>()
+
+    /** 映射快照：整体替换发布，避免并发读到 clear 后的半成品映射 */
+    @Volatile
+    private var mEffectMap: Map<Int, Int> = emptyMap()
 
     /**
      * NativeWrapper#perform 是否支持 stepId 参数（HyperOS4 新增）
@@ -319,19 +324,21 @@ object VibratorMapHooker {
     }
 
     /** 上次解析所用的配置快照；配置未变化时跳过重解析 */
+    @Volatile
     private var mEffectMapSource: Set<String>? = null
 
     private fun initEffectMap() {
         val set = getStringSet(vibratorEffectPrefs, "chen_vibrator_effect_map_list")
         if (set == mEffectMapSource) return
         mEffectMapSource = set
-        mEffectMap.clear()
+        val map = HashMap<Int, Int>((set?.size ?: 8).coerceAtLeast(16))
         set?.forEach { str ->
             val parts = str.split(",")
             val from = parts.getOrNull(0)?.toIntOrNull() ?: return@forEach
             val to = parts.getOrNull(1)?.toIntOrNull() ?: return@forEach
-            mEffectMap[from] = to
+            map[from] = to
         }
+        mEffectMap = map
     }
 
     private fun vibratorPerformEffect(
@@ -342,7 +349,8 @@ object VibratorMapHooker {
         stepId: Long
     ) {
         val fastLimit = if (effectId > 5) 40 else 30
-        val now = System.currentTimeMillis()
+        // 用单调时钟：墙钟被校时/改时间会让差值变负，导致节流长时间失效
+        val now = SystemClock.elapsedRealtime()
         if (now - mLastPerformEffect < fastLimit) {
             return
         }

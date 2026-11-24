@@ -1,10 +1,12 @@
 package moe.chenxy.miuiextra.hooker.framework
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
@@ -66,6 +68,7 @@ object SystemGestureRelayHooker {
     /** 广播接收器只注册一次 */
     private var receiverRegistered = false
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag") // API 33 以下分支无 flag 要求
     fun onHook() {
         val listenerClass = Reflect.loadClass("com.android.server.wm.SystemGesturesPointerEventListener")
         val callbacksClass =
@@ -97,7 +100,12 @@ object SystemGestureRelayHooker {
                     }
                 }
                 val filter = IntentFilter(ACTION_REGISTER)
-                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                // RECEIVER_EXPORTED 为 API 33 常量，低版本沿用无 flag 重载，避免传入未定义 flag
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                } else {
+                    context.registerReceiver(receiver, filter)
+                }
                 Log.w(TAG, "[GestureRelay] receiver registered in system_server")
             } catch (t: Throwable) {
                 Log.w(TAG, "[GestureRelay] register receiver failed: $t")

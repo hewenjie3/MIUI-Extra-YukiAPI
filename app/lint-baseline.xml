@@ -2,39 +2,6 @@
 <issues format="6" by="lint 8.7.2" type="baseline" client="gradle" dependencies="false" name="AGP (8.7.2)" variant="all" version="8.7.2">
 
     <issue
-        id="ApplySharedPref"
-        message="Consider using `apply()` instead; `commit` writes its data to persistent storage immediately, whereas `apply` will handle it in the background"
-        errorLine1="    prefs.edit().putString(LIFT_APPS_KEY, selected.joinToString(&quot;,&quot;)).commit()"
-        errorLine2="                                                                      ~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/ui/compose/LiftAppPickerScreen.kt"
-            line="69"
-            column="71"/>
-    </issue>
-
-    <issue
-        id="InlinedApi"
-        message="Field requires API level 33 (current min is 31): `android.content.Context#RECEIVER_EXPORTED`"
-        errorLine1="                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)"
-        errorLine2="                                                           ~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/hooker/framework/SystemGestureRelayHooker.kt"
-            line="100"
-            column="60"/>
-    </issue>
-
-    <issue
-        id="PrivateApi"
-        message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future"
-        errorLine1="            val activityThread = Class.forName(&quot;android.app.ActivityThread&quot;)"
-        errorLine2="                                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/hooker/systemui/ChenInputEventDispatcher.kt"
-            line="42"
-            column="34"/>
-    </issue>
-
-    <issue
         id="PrivateApi"
         message="Accessing internal APIs via reflection is not supported and may not work on all devices or in the future"
         errorLine1="        runCatching { loader.loadClass(PROBE_CLASS); true }.getOrDefault(false)"
@@ -76,28 +43,6 @@
             file="../gradle/libs.versions.toml"
             line="3"
             column="10"/>
-    </issue>
-
-    <issue
-        id="SetWorldReadable"
-        message="Setting file permissions to world-readable can be risky, review carefully"
-        errorLine1="            file.setReadable(true, false)"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/data/prefs/PrefsLiveSync.kt"
-            line="61"
-            column="13"/>
-    </issue>
-
-    <issue
-        id="SetWorldReadable"
-        message="Setting file permissions to world-readable can be risky, review carefully"
-        errorLine1="                dir.setReadable(true, false)"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/data/prefs/PrefsLiveSync.kt"
-            line="67"
-            column="17"/>
     </issue>
 
     <issue

@@ -9,7 +9,6 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
 import moe.chenxy.miuiextra.util.ChenUtils
-import moe.chenxy.miuiextra.data.prefs.PrefsLiveSync
 import moe.chenxy.miuiextra.ui.compose.MiuiExtraSettingsScreen
 
 const val SHELL_RESTART_SYSTEMUI = "killall com.android.systemui"
@@ -66,12 +65,7 @@ class SettingsActivity : AppCompatActivity() {
     @SuppressLint("WorldReadableFiles")
     private fun checkActivated(): Boolean {
         return runCatching {
-            val prefs = getSharedPreferences("chen_main_settings", Context.MODE_PRIVATE)
-            val f = runCatching {
-                prefs.javaClass.getDeclaredField("mFile").apply { isAccessible = true }.get(prefs)
-            }.getOrNull() as? java.io.File
-            // 每次打开 App 都修正模块配置的可读性，保证注入进程能读到
-            PrefsLiveSync.makeReadable(f)
+            getSharedPreferences("chen_main_settings", Context.MODE_PRIVATE)
             true
         }.getOrDefault(false)
     }

@@ -1,6 +1,5 @@
 package moe.chenxy.miuiextra.hooker.systemui
 
-import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Binder
@@ -36,12 +35,9 @@ import java.lang.reflect.Proxy
  *     保证 pilfer 场景下事件流无缝衔接、桌面场景不重复分发。
  */
 object ChenInputEventDispatcher {
-    /** 当前 SystemUI 进程的 Application；初始化前不可用 */
-    private val appContext: Application?
-        get() = runCatching {
-            val activityThread = Class.forName("android.app.ActivityThread")
-            activityThread.getMethod("currentApplication").invoke(null) as? Application
-        }.getOrNull()
+    /** 当前 SystemUI 进程的 Context；由 [init] 传入，避免反射 ActivityThread 隐藏 API */
+    @Volatile
+    private var appContext: Context? = null
 
     private val listeners = ArrayList<ChenInputEventListener>()
     private val isAboveU = ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)
@@ -79,6 +75,7 @@ object ChenInputEventDispatcher {
 
     fun init(context: Context, appClassLoader: ClassLoader) {
         if (inited) return
+        appContext = context.applicationContext
         try {
             if (isAboveU) {
                 val inputEventListenerCls =
@@ -90,10 +87,10 @@ object ChenInputEventDispatcher {
                     inputManager,
                     "monitorGestureInput",
                     "Chen-HomeHandle-Touch",
-                    appContext?.display?.displayId
+                    context.display?.displayId
                 )
                 val inputChannel = Reflect.callMethod(mInputMonitor, "getInputChannel")
-                val looper: Looper? = appContext?.mainLooper
+                val looper: Looper? = context.mainLooper
                 val choreographer = Choreographer.getInstance()
                 val chenListener = Proxy.newProxyInstance(
                     appClassLoader,

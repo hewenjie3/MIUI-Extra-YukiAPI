@@ -70,6 +70,10 @@ object ChenVolumePanelAnimator {
     @Volatile
     private var stepHapticOn = false
 
+    /** 配置同步接收器是否已注册（首次拿到控制器实例后注册） */
+    @Volatile
+    private var liveSyncRegistered = false
+
     /** 每个 VolumePanelViewController 实例上一次的权威音量级别（来自 State），用于推导动效方向 */
     private val lastLevels = WeakHashMap<Any, Int>()
 
@@ -94,7 +98,6 @@ object ChenVolumePanelAnimator {
             )
             volumeHapticMethod = Reflect.findMethod(util, "performHapticFeedback", paramCount = 3)
         }.onFailure { Log.w(TAG, "[VolumeHaptic] resolve VolumeUtil failed", it) }
-        registerLiveSync()
 
         // 正常加减的方向由级别变化推导：performKeyAnimFromVolumeChange 的参数是「是否到达最大/最小」，
         // 正常步进时两者都为 false，无法判向；控制器仅在 levelChanged 时回调 onStateChanged。
@@ -105,6 +108,7 @@ object ChenVolumePanelAnimator {
             val method = Reflect.findMethod(controller, "onStateChangedH", paramCount = 1)
             method.intercept { chain ->
                 val result = chain.proceed()
+                runCatching { ensureLiveSync(chain.thisObject) }
                 runCatching { handleLevelChanged(chain.thisObject, chain.args.getOrNull(0)) }
                 result
             }
@@ -116,6 +120,7 @@ object ChenVolumePanelAnimator {
         runCatching {
             val method = Reflect.findMethod(controller, "performKeyAnimFromVolumeChange", paramCount = 3)
             method.intercept { chain ->
+                runCatching { ensureLiveSync(chain.thisObject) }
                 val showUI = chain.args.getOrNull(0) as? Boolean ?: false
                 val isMax = chain.args.getOrNull(1) as? Boolean ?: false
                 val isMin = chain.args.getOrNull(2) as? Boolean ?: false
@@ -185,14 +190,25 @@ object ChenVolumePanelAnimator {
         Log.w(TAG, "[VolumeAnim] native hooks installed, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
     }
 
+    /**
+     * 首次拿到 VolumePanelViewController 实例时，用其视图 Context 注册配置同步接收器。
+     * 避免依赖 ActivityThread#currentApplication 这类 boot classpath 隐藏 API。
+     */
+    private fun ensureLiveSync(controller: Any?) {
+        if (liveSyncRegistered) return
+        val ctx = runCatching {
+            (Reflect.getObjectField(controller, "mVolumeView") as? View)?.context
+        }.getOrNull() ?: return
+        liveSyncRegistered = true
+        // 注册前补读一次远程配置，覆盖「开机后到首次调音量之间改过设置」的情况
+        loadPrefs()
+        registerLiveSync(ctx.applicationContext ?: ctx)
+    }
+
     /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步） */
     @SuppressLint("UnspecifiedRegisterReceiverFlag") // API 33 以下分支无 flag 要求
-    private fun registerLiveSync() {
+    private fun registerLiveSync(appContext: Context) {
         runCatching {
-            val app = Reflect.callStaticMethod(
-                Reflect.loadClass("android.app.ActivityThread"), "currentApplication"
-            ) as? Context ?: return
-
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(context: Context?, intent: Intent?) {
                     if (intent?.getStringExtra(PrefsLiveSync.EXTRA_PREFS_NAME) != PREFS_NAME) return
@@ -207,11 +223,11 @@ object ChenVolumePanelAnimator {
             val filter = IntentFilter(PrefsLiveSync.ACTION_PREFS_CHANGED)
             val scheduler = Handler(Looper.getMainLooper())
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                app.registerReceiver(
+                appContext.registerReceiver(
                     receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler, Context.RECEIVER_EXPORTED
                 )
             } else {
-                app.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)
+                appContext.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)
             }
         }.onFailure { Log.w(TAG, "[VolumeAnim] register live sync failed", it) }
     }
