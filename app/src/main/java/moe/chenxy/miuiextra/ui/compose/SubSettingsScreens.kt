@@ -63,17 +63,6 @@ private const val PREFS_VIBRATOR_EFFECT = "chen_vibrator_effect_settings"
 private fun Context.prefs(name: String): SharedPreferences =
     getSharedPreferences(name, Context.MODE_PRIVATE)
 
-private fun SharedPreferences.put(key: String, value: Any) {
-    edit().apply {
-        when (value) {
-            is Boolean -> putBoolean(key, value)
-            is Int -> putInt(key, value)
-            is String -> putString(key, value)
-            is Set<*> -> @Suppress("UNCHECKED_CAST") putStringSet(key, value as Set<String>)
-        }
-    }.apply()
-}
-
 // 效果 ID -> 显示名映射（公开 API 实测有效范围 0-9）
 private val VIBRATOR_EFFECTS = listOf(
     0 to "轻点",
@@ -305,7 +294,7 @@ fun VibratorRemapScreen(onBack: () -> Unit) {
         SectionCard("总开关") {
             SwitchRow("启用震动重映射", enabled) {
                 enabled = it
-                prefs.put("enable_vibrator_remap", it)
+                PrefsLiveSync.write(context, PREFS_VIBRATOR, "enable_vibrator_remap", it)
             }
         }
         SectionCard("震动强度") {
@@ -320,7 +309,9 @@ fun VibratorRemapScreen(onBack: () -> Unit) {
             Slider(
                 value = strength.toFloat(),
                 onValueChange = { strength = it.roundToInt() },
-                onValueChangeFinished = { prefs.put("vibrator_remap_strength", strength) },
+                onValueChangeFinished = {
+                    PrefsLiveSync.write(context, PREFS_VIBRATOR, "vibrator_remap_strength", strength)
+                },
                 valueRange = 1f..3f,
                 steps = 1,
             )
@@ -352,7 +343,7 @@ fun VibratorRemapScreen(onBack: () -> Unit) {
             title = rangeLabels[index] + " 触发的效果",
             onSelect = { id ->
                 rangeValues[index].value = id.toString()
-                prefs.put(key, id.toString())
+                PrefsLiveSync.write(context, PREFS_VIBRATOR, key, id.toString())
                 pickingRange = null
             },
             onDismiss = { pickingRange = null },
@@ -380,13 +371,15 @@ fun VibratorEffectRemapScreen(onBack: () -> Unit) {
     // 非空时为 "from"/"to"，表示正在为哪一侧选择效果
     var pickingSide by rememberSaveable { mutableStateOf<String?>(null) }
 
-    fun persist() = prefs.put("chen_vibrator_effect_map_list", mapList.toSet())
+    fun persist() = PrefsLiveSync.write(
+        context, PREFS_VIBRATOR_EFFECT, "chen_vibrator_effect_map_list", mapList.toSet()
+    )
 
     SubScaffold("预置效果重映射", onBack) {
         SectionCard("总开关") {
             SwitchRow("启用预置效果重映射", enabled) {
                 enabled = it
-                prefs.put("enable_vibrator_effect_remap", it)
+                PrefsLiveSync.write(context, PREFS_VIBRATOR_EFFECT, "enable_vibrator_effect_remap", it)
             }
         }
         SectionCard("映射列表（原效果 -> 替换为）") {
@@ -529,7 +522,8 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
         onDispose { syncHandler.removeCallbacks(syncRunnable) }
     }
     fun put(key: String, value: Any) {
-        prefs.put(key, value)
+        // 输入框按字符触发：只写值，广播去抖 300ms
+        PrefsLiveSync.applyValue(context, PREFS_MAIN, key, value)
         syncHandler.removeCallbacks(syncRunnable)
         syncHandler.postDelayed(syncRunnable, 300)
     }
@@ -599,8 +593,8 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
     val prefs = context.prefs(PREFS_MAIN)
 
     fun put(key: String, value: Int) {
-        prefs.put(key, value)
-        PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+        // 滑条松手才提交，直接写入并立即广播
+        PrefsLiveSync.write(context, PREFS_MAIN, key, value)
     }
 
     val values = remember {
@@ -619,11 +613,13 @@ fun HomeHandleGlassScreen(onBack: () -> Unit) {
 
     fun resetDefaults() {
         GlassSettings.params.forEach { p ->
-            prefs.put(p.prefKey, p.def)
+            PrefsLiveSync.applyValue(context, PREFS_MAIN, p.prefKey, p.def)
             values[p]?.value = p.def
         }
-        prefs.put(GlassSettings.KEY_BORDER_ENABLED, 1)
-        prefs.put(GlassSettings.KEY_BORDER_STRENGTH, GlassSettings.BORDER_STRENGTH_DEFAULT)
+        PrefsLiveSync.applyValue(context, PREFS_MAIN, GlassSettings.KEY_BORDER_ENABLED, 1)
+        PrefsLiveSync.applyValue(
+            context, PREFS_MAIN, GlassSettings.KEY_BORDER_STRENGTH, GlassSettings.BORDER_STRENGTH_DEFAULT
+        )
         borderEnabled = true
         borderStrength.value = GlassSettings.BORDER_STRENGTH_DEFAULT
         PrefsLiveSync.notifyChanged(context, PREFS_MAIN)

@@ -16,7 +16,6 @@ import android.graphics.Point
 import android.graphics.RadialGradient
 import android.graphics.RectF
 import android.graphics.Shader
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -129,21 +128,28 @@ object HomeHandleAnimatorHooker {
     private var glassCacheDark = -1f
     private var glassCacheStrength = -1f
 
-    /** 最近一次配置广播里的液态玻璃键值（编码格式）：广播可能先于远程 prefs 镜像到达，取值时优先用它 */
+    /** 最近一次配置广播里的液态玻璃键值（编码格式），仅用于判断哪些玻璃键发生了变化 */
     private val lastGlassValues = HashMap<String, String>(32)
 
-    /** 优先读广播快照，缺失时回落到远程 prefs */
-    private fun glassPrefInt(key: String, def: Int): Int =
-        lastGlassValues[key]?.let { PrefsLiveSync.decodeInt(it, def) } ?: mainPrefs.getInt(key, def)
+    /**
+     * 最近一次 `chen_main_settings` 广播的全量键值（编码格式）。
+     *
+     * 广播在 App 侧写完即同步发出，而远程 prefs 由 RemotePrefsSync 异步镜像，两者存在时序差；
+     * 取值时优先用广播快照，避免刚改完设置就读到镜像前的旧值。
+     */
+    private val lastMainValues = HashMap<String, String>(128)
 
-    private fun glassPrefBoolean(key: String, def: Boolean): Boolean =
-        lastGlassValues[key]?.let { PrefsLiveSync.decodeBoolean(it, def) }
+    private fun prefInt(key: String, def: Int): Int =
+        lastMainValues[key]?.let { PrefsLiveSync.decodeInt(it, def) } ?: mainPrefs.getInt(key, def)
+
+    private fun prefBoolean(key: String, def: Boolean): Boolean =
+        lastMainValues[key]?.let { PrefsLiveSync.decodeBoolean(it, def) }
             ?: mainPrefs.getBoolean(key, def)
 
     /** 按设置页开关/强度刷新镜面层；强度即顶部高光的基准不透明度 */
     private fun updateGlassSurface(view: View) {
-        val enabled = glassPrefInt(GlassSettings.KEY_BORDER_ENABLED, 1) != 0
-        val strength = glassPrefInt(
+        val enabled = prefInt(GlassSettings.KEY_BORDER_ENABLED, 1) != 0
+        val strength = prefInt(
             GlassSettings.KEY_BORDER_STRENGTH,
             GlassSettings.BORDER_STRENGTH_DEFAULT,
         ).coerceIn(0, GlassSettings.BORDER_STRENGTH_MAX)
@@ -412,7 +418,7 @@ object HomeHandleAnimatorHooker {
     private lateinit var pressedSettings: HomeHandleSettings
     private lateinit var onHomeSettings: HomeHandleSettings
 
-    @SuppressLint("DiscouragedApi", "UnspecifiedRegisterReceiverFlag") // API 33 以下 registerReceiver 分支无 flag 要求
+    @SuppressLint("DiscouragedApi")
     fun onHook() {
         val isAboveU = ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)
         var mContext: Context? = null
@@ -439,12 +445,12 @@ object HomeHandleAnimatorHooker {
         var glassApplied = false
         var glassEligible = true
         var savedPaintAlpha = -1
-        var disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
+        var disableHomeHandleMovement = prefBoolean("home_handle_disable_move_event", false)
         // 「跟手」开关与跟手行程（像素），替代原先被夹在 ±36px 内、几乎无效的移动逻辑
-        var followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
-        var followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
-        /** Turbo 开关：随配置广播缓存，避免每个 MOVE 事件都读远程配置 */
-        var turboMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
+        var followEnabled = prefBoolean("home_handle_follow_enabled", true)
+        var followMaxVal = prefInt("home_handle_follow_max", 160).toFloat()
+        /** Turbo 开关：随配置广播缓存，避免每个 MOVE 事件都读配置 */
+        var turboMode = prefBoolean("chen_home_handle_anim_turbo_mode", false)
 
         var homeHandleReady = false
         var liveSyncRegistered = false
@@ -472,19 +478,16 @@ object HomeHandleAnimatorHooker {
         var topActivityObserver: Any? = null
 
         fun getSetting(type: EventType): HomeHandleSettings {
+            val suffix = type.name.lowercase()
             return HomeHandleSettings(
-                mainPrefs.getInt("home_handle_setting_transdegree_${type.name.lowercase()}", 30),
-                mainPrefs.getInt("home_handle_setting_scalex_${type.name.lowercase()}", 100)
-                    .toFloat() / 100,
-                mainPrefs.getInt("home_handle_setting_scaley_${type.name.lowercase()}", 100)
-                    .toFloat() / 100,
-                mainPrefs.getInt("home_handle_setting_offsetx_${type.name.lowercase()}", 0)
-                    .toFloat(),
-                mainPrefs.getInt("home_handle_setting_offsety_${type.name.lowercase()}", 0)
-                    .toFloat(),
-                mainPrefs.getInt("home_handle_setting_duration_alpha_${type.name.lowercase()}", 600).toLong(),
-                mainPrefs.getInt("home_handle_setting_duration_scale_${type.name.lowercase()}", 600).toLong(),
-                mainPrefs.getInt("home_handle_setting_duration_xy_${type.name.lowercase()}", 600).toLong(),
+                prefInt("home_handle_setting_transdegree_$suffix", 30),
+                prefInt("home_handle_setting_scalex_$suffix", 100) / 100f,
+                prefInt("home_handle_setting_scaley_$suffix", 100) / 100f,
+                prefInt("home_handle_setting_offsetx_$suffix", 0).toFloat(),
+                prefInt("home_handle_setting_offsety_$suffix", 0).toFloat(),
+                prefInt("home_handle_setting_duration_alpha_$suffix", 600).toLong(),
+                prefInt("home_handle_setting_duration_scale_$suffix", 600).toLong(),
+                prefInt("home_handle_setting_duration_xy_$suffix", 600).toLong(),
             )
         }
 
@@ -505,12 +508,12 @@ object HomeHandleAnimatorHooker {
             if (origBarHeight <= 0) return
             var needed = 0
             EventType.values().forEach { t ->
-                val offset = mainPrefs.getInt("home_handle_setting_offsety_${t.name.lowercase()}", 0)
+                val offset = prefInt("home_handle_setting_offsety_${t.name.lowercase()}", 0)
                 if (-offset > needed) needed = -offset
             }
-            val isTurboNow = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
-            val followEnabledNow = mainPrefs.getBoolean("home_handle_follow_enabled", true)
-            val followMaxNow = mainPrefs.getInt("home_handle_follow_max", 160)
+            val isTurboNow = prefBoolean("chen_home_handle_anim_turbo_mode", false)
+            val followEnabledNow = prefBoolean("home_handle_follow_enabled", true)
+            val followMaxNow = prefInt("home_handle_follow_max", 160)
             val baseExtra = when {
                 isTurboNow && followEnabledNow -> maxOf(origBarHeight, followMaxNow)
                 isTurboNow -> origBarHeight
@@ -631,7 +634,7 @@ object HomeHandleAnimatorHooker {
                 if (force) Log.w("Art_Chen", "[HH] glass apply skipped: ready=$homeHandleReady eligible=$glassEligible")
                 return
             }
-            val want = glassPrefBoolean(GlassSettings.KEY_ENABLED, false)
+            val want = prefBoolean(GlassSettings.KEY_ENABLED, false)
             if (force) Log.w("Art_Chen", "[HH] glass apply want=$want applied=$glassApplied")
             if (!force && want == glassApplied) return
             val view = mHomeHandle
@@ -643,17 +646,17 @@ object HomeHandleAnimatorHooker {
             val paint = runCatching { Reflect.getObjectField(view, "mPaint") as? Paint }.getOrNull()
             val density = view.resources.displayMetrics.density
             val params = buildGlassParams(pillGlassBaseline(density)) { key, def ->
-                glassPrefInt(key, def)
+                prefInt(key, def)
             }
             // 旧版本存下的边缘/厚度远大于薄片可容纳的光学尺寸，按几何上限收敛，
             // 否则折射带会铺满整条，视觉上又退回「奶白」。
             val pillHeightPx = PILL_HEIGHT_DP * density
             params[19] = params[19].coerceIn(0f, pillHeightPx * 0.55f)
             params[21] = params[21].coerceIn(0f, pillHeightPx * 0.30f)
-            val refractionBlur = mainPrefs.getInt(GlassSettings.PREFIX + "refraction_blur", 0)
-            val bgBlur = mainPrefs.getInt(GlassSettings.PREFIX + "background_blur", 60)
-            val bgScale = mainPrefs.getInt(GlassSettings.PREFIX + "background_scale", 32)
-            val bgOpacity = mainPrefs.getInt(GlassSettings.PREFIX + "background_opacity", 53)
+            val refractionBlur = prefInt(GlassSettings.PREFIX + "refraction_blur", 0)
+            val bgBlur = prefInt(GlassSettings.PREFIX + "background_blur", 60)
+            val bgScale = prefInt(GlassSettings.PREFIX + "background_scale", 32)
+            val bgOpacity = prefInt(GlassSettings.PREFIX + "background_opacity", 53)
             // 先用药丸轮廓限定材质范围，再开启背景采样/模糊与玻璃材质
             if (!glassApplied) {
                 view.outlineProvider = glassOutlineProvider
@@ -706,71 +709,56 @@ object HomeHandleAnimatorHooker {
          */
         fun registerLiveSync(ctx: Context) {
             if (liveSyncRegistered) return
-            runCatching {
-                val receiver = object : BroadcastReceiver() {
-                    override fun onReceive(context: Context?, intent: Intent?) {
-                        if (intent?.getStringExtra(PrefsLiveSync.EXTRA_PREFS_NAME) != "chen_main_settings") return
-                        @Suppress("UNCHECKED_CAST")
-                        val map = intent.getSerializableExtra(PrefsLiveSync.EXTRA_PREFS_MAP)
-                            as? Map<String, String> ?: return
-                        // 液态玻璃开关或参数变化后立即重建/清理材质
-                        var glassChanged = false
-                        map.forEach { (key, value) ->
-                            if (GlassSettings.isGlassKey(key) && lastGlassValues.put(key, value) != value) {
-                                glassChanged = true
-                            }
-                        }
-                        if (glassChanged) applyHomeHandleGlass(force = true)
-                        // 识别本次真正变化的动画参数：只改时长时当前值与目标值相同，
-                        // 需要额外制造起始差值，否则动画没有可见效果。
-                        val state = if (mIsInHome) "home" else "normal"
-                        val firstSnapshot = lastPreviewValues.isEmpty()
-                        val changed = map.entries
-                            .filter { it.key.startsWith("home_handle_setting_") }
-                            .filter { lastPreviewValues[it.key] != it.value }
-                        changed.forEach { lastPreviewValues[it.key] = it.value }
-                        previewDemoAlpha = !firstSnapshot &&
-                            changed.any { it.key == "home_handle_setting_duration_alpha_$state" }
-                        previewDemoScale = !firstSnapshot &&
-                            changed.any { it.key == "home_handle_setting_duration_scale_$state" }
-                        previewDemoXy = !firstSnapshot &&
-                            changed.any { it.key == "home_handle_setting_duration_xy_$state" }
-                        // 沉浸开关 / 占位白名单已下沉到 system_server 逐窗口处理，此处无需再刷新
-                        // 动画参数实时预览：设置页修改缩放/偏移/时长后立即按当前状态重放
-                        if (map.keys.any {
-                                it.startsWith("home_handle_setting_") ||
-                                    it == "home_handle_follow_enabled" ||
-                                    it == "home_handle_follow_max"
-                            }
-                        ) {
-                            // 垂直偏移可能需要更大的向上窗口空间，先重排导航栏再预览
-                            if (map.keys.any {
-                                    it.startsWith("home_handle_setting_offsety_") ||
-                                        it == "home_handle_follow_enabled" ||
-                                        it == "home_handle_follow_max"
-                                }
-                            ) {
-                                mHandler?.removeCallbacks(repositionPost)
-                                mHandler?.postDelayed(repositionPost, 120)
-                            }
-                            mHandler?.removeCallbacks(animPreviewPost)
-                            mHandler?.postDelayed(animPreviewPost, 120)
-                        }
+            val ok = PrefsLiveSync.registerReceiver(ctx, "chen_main_settings") { map ->
+                // 全量快照：后续取值（预览/重排）优先用它，避免读到远程镜像前的旧值
+                map.forEach { (key, value) -> lastMainValues[key] = value }
+                // 液态玻璃开关或参数变化后立即重建/清理材质
+                var glassChanged = false
+                map.forEach { (key, value) ->
+                    if (GlassSettings.isGlassKey(key) && lastGlassValues.put(key, value) != value) {
+                        glassChanged = true
                     }
                 }
-                val filter = IntentFilter(PrefsLiveSync.ACTION_PREFS_CHANGED)
-                val scheduler = Handler(Looper.getMainLooper())
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    ctx.registerReceiver(
-                        receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler,
-                        Context.RECEIVER_EXPORTED
-                    )
-                } else {
-                    ctx.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)
+                if (glassChanged) applyHomeHandleGlass(force = true)
+                // 识别本次真正变化的动画参数：只改时长时当前值与目标值相同，
+                // 需要额外制造起始差值，否则动画没有可见效果。
+                val state = if (mIsInHome) "home" else "normal"
+                val firstSnapshot = lastPreviewValues.isEmpty()
+                val changed = map.entries
+                    .filter { it.key.startsWith("home_handle_setting_") }
+                    .filter { lastPreviewValues[it.key] != it.value }
+                changed.forEach { lastPreviewValues[it.key] = it.value }
+                previewDemoAlpha = !firstSnapshot &&
+                    changed.any { it.key == "home_handle_setting_duration_alpha_$state" }
+                previewDemoScale = !firstSnapshot &&
+                    changed.any { it.key == "home_handle_setting_duration_scale_$state" }
+                previewDemoXy = !firstSnapshot &&
+                    changed.any { it.key == "home_handle_setting_duration_xy_$state" }
+                // 沉浸开关 / 占位白名单已下沉到 system_server 逐窗口处理，此处无需再刷新
+                // 动画参数实时预览：设置页修改缩放/偏移/时长后立即按当前状态重放
+                if (map.keys.any {
+                        it.startsWith("home_handle_setting_") ||
+                            it == "home_handle_follow_enabled" ||
+                            it == "home_handle_follow_max"
+                    }
+                ) {
+                    // 垂直偏移可能需要更大的向上窗口空间，先重排导航栏再预览
+                    if (map.keys.any {
+                            it.startsWith("home_handle_setting_offsety_") ||
+                                it == "home_handle_follow_enabled" ||
+                                it == "home_handle_follow_max"
+                        }
+                    ) {
+                        mHandler?.removeCallbacks(repositionPost)
+                        mHandler?.postDelayed(repositionPost, 120)
+                    }
+                    mHandler?.removeCallbacks(animPreviewPost)
+                    mHandler?.postDelayed(animPreviewPost, 120)
                 }
-                liveSyncRegistered = true
-                Log.w("Art_Chen", "[HH] live sync registered")
-            }.onFailure { Log.w("Art_Chen", "[HH] register live sync failed: $it") }
+            }
+            if (!ok) return
+            liveSyncRegistered = true
+            Log.w("Art_Chen", "[HH] live sync registered")
         }
 
         fun updateSettings() {
@@ -779,10 +767,10 @@ object HomeHandleAnimatorHooker {
             pressedSettings = getSetting(EventType.PRESSED)
             onHomeSettings = getSetting(EventType.HOME)
 
-            disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
-            followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
-            followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
-            turboMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
+            disableHomeHandleMovement = prefBoolean("home_handle_disable_move_event", false)
+            followEnabled = prefBoolean("home_handle_follow_enabled", true)
+            followMaxVal = prefInt("home_handle_follow_max", 160).toFloat()
+            turboMode = prefBoolean("chen_home_handle_anim_turbo_mode", false)
         }
 
         /**
@@ -852,7 +840,7 @@ object HomeHandleAnimatorHooker {
             targetX = offset
             // Turbo 模式使用更强弹性插值器，松手回落带明显回弹
             xAnimator.interpolator =
-                if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false))
+                if (turboMode)
                     PathInterpolator(0.34f, 1.88f, 0.64f, 1f)
                 else
                     PathInterpolator(0.39f, 1.58f, 0.44f, 1.07f)
@@ -875,7 +863,7 @@ object HomeHandleAnimatorHooker {
             targetY = offset
             // MODIFIED: Turbo 模式使用更强弹性插值器，松手回落带明显回弹（bouncy）
             yAnimator.interpolator =
-                if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false))
+                if (turboMode)
                     PathInterpolator(0.34f, 1.88f, 0.64f, 1f)
                 else
                     PathInterpolator(0.39f, 1.58f, 0.44f, 1.07f)
@@ -958,9 +946,7 @@ object HomeHandleAnimatorHooker {
                 mHandler?.post(opacityHomeHandleRunnable)
             }
 
-            val squash = if (type == EventType.PRESSED &&
-                mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
-            ) 0.7f else 1f
+            val squash = if (type == EventType.PRESSED && turboMode) 0.7f else 1f
             animateZoomTo(setting.scaleX, setting.scaleY * squash, setting.scaleAnimDuration)
         }
         var motionTriggered = false
@@ -1345,7 +1331,7 @@ object HomeHandleAnimatorHooker {
                 // 容错包裹
                 try {
                     val orientationFor = chain.args[0] as Int
-                    val isTurboMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
+                    val isTurboMode = turboMode
 
                     val lp = result as WindowManager.LayoutParams
                     if (Reflect.getIntField(chain.thisObject, "mNavBarMode") != 2) {
@@ -1368,8 +1354,8 @@ object HomeHandleAnimatorHooker {
                     // 取较大值作为额外高度，跟手关闭且非 Turbo 时保持系统原始高度；
                     // insets 逻辑不受影响，窗口 touchable region 为空不遮挡应用触摸
                     if (orientationFor == 0) {
-                        val followEnabledNow = mainPrefs.getBoolean("home_handle_follow_enabled", true)
-                        val followMaxNow = mainPrefs.getInt("home_handle_follow_max", 160)
+                        val followEnabledNow = followEnabled
+                        val followMaxNow = followMaxVal.toInt()
                         val baseExtra = when {
                             isTurboMode && followEnabledNow -> maxOf(origBarHeight, followMaxNow)
                             isTurboMode -> origBarHeight
@@ -1380,8 +1366,7 @@ object HomeHandleAnimatorHooker {
                         //  否则药丸上移会被导航栏窗口裁剪。取三种状态中最大的向上偏移量。
                         var upwardOffset = 0
                         EventType.values().forEach { t ->
-                            val offset =
-                                mainPrefs.getInt("home_handle_setting_offsety_${t.name.lowercase()}", 0)
+                            val offset = prefInt("home_handle_setting_offsety_${t.name.lowercase()}", 0)
                             if (-offset > upwardOffset) upwardOffset = -offset
                         }
                         lp.height = origBarHeight + maxOf(baseExtra, upwardOffset)
@@ -1500,8 +1485,8 @@ object HomeHandleAnimatorHooker {
         //  实际上永远不可用，导致「全屏横屏播放视频时小白条不自动隐藏、需手动上滑」。
         //  现改为：开启沉浸手势栏 (chen_home_handle_no_space) 或显式开关时启用；
         //  并且直接设置 alpha（而非 opacityTo）以避免动画监听器被清除导致后续动画失效。
-        if (mainPrefs.getBoolean("home_handle_wa_no_space_not_hide", false)
-            || mainPrefs.getBoolean("chen_home_handle_no_space", false)
+        if (prefBoolean("home_handle_wa_no_space_not_hide", false)
+            || prefBoolean("chen_home_handle_no_space", false)
         ) {
             navigationBarClass?.let { clazz ->
                 runCatching {
@@ -1658,7 +1643,7 @@ object HomeHandleAnimatorHooker {
             }.onFailure { Log.w("Art_Chen", "[HH] hook HomeHandleVisibilityController failed: $it") }
         }
 
-        if (mainPrefs.getBoolean("chen_home_handle_no_space", false)) {
+        if (prefBoolean("chen_home_handle_no_space", false)) {
             val statusBarCls =
                 Reflect.loadClass("com.android.systemui.statusbar.phone.PhoneStatusBarTransitions")
             // HyperOS4(Android17) 已移除 BarTransitions（PhoneStatusBarTransitions 仍在），取不到时静默跳过
@@ -1705,9 +1690,19 @@ object HomeHandleAnimatorHooker {
     }
 
     private var sRealSizes = arrayOfNulls<Point>(2)
+
+    /** 上次缓存真实尺寸时的 displayMetrics 指纹：折叠/展开、改分辨率后据此失效缓存 */
+    private var sRealSizeKey = ""
+
     private fun getScreenRealHeight(context: Context): Int {
+        val metrics = context.resources?.displayMetrics
         val horizontal = context.resources?.configuration?.orientation == 1
         val index = if (horizontal) 0 else 1
+        val key = "${metrics?.widthPixels}x${metrics?.heightPixels}@${metrics?.density}"
+        if (key != sRealSizeKey) {
+            sRealSizeKey = key
+            sRealSizes = arrayOfNulls(2)
+        }
         sRealSizes[index]?.let { return it.y }
         return runCatching {
             val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager

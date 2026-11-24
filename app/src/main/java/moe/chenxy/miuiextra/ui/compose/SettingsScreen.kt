@@ -62,17 +62,8 @@ private val VOLUME_EFFECT_LABELS = listOf("位移", "拉伸", "缩放")
 private val VOLUME_EFFECT_VALUES = listOf("0", "1", "2")
 
 private fun Context.writePref(name: String, key: String, value: Any) {
-    val prefs: SharedPreferences =
-        getSharedPreferences(name, Context.MODE_PRIVATE)
-    prefs.edit().apply {
-        when (value) {
-            is Boolean -> putBoolean(key, value)
-            is Int -> putInt(key, value)
-            is String -> putString(key, value)
-        }
-    }.apply()
-    // 写入完成后实时广播，通知注入进程（SystemUI 等）更新内存态配置
-    PrefsLiveSync.notifyChanged(this, name)
+    // 写入 + 广播统一由 PrefsLiveSync 负责，避免各页面手写一套
+    PrefsLiveSync.write(this, name, key, value)
 }
 
 /**
@@ -347,11 +338,11 @@ fun MiuiExtraSettingsScreen(
             ) {
                 Icon(Icons.Filled.Refresh, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text("重启 SystemUI 以应用手势条 / 音量条设置")
+                Text("重启 SystemUI 以应用手势条总开关 / 沉浸留白")
             }
 
             Text(
-                text = "手势条改动需重启 SystemUI；音量条与震动映射即时生效。",
+                text = "手势条总开关与沉浸留白需重启 SystemUI；动画参数、液态玻璃、音量条与震动映射即时生效。",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

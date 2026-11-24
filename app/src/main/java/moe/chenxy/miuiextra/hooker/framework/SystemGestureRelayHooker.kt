@@ -52,8 +52,18 @@ object SystemGestureRelayHooker {
     /** 链路确认回执的 transact code */
     private const val CODE_CONFIRM = 2
 
-    /** 手势区判定高度（导航栏 + 手势缓冲区，display 坐标系底部向上约 350px） */
-    private const val GESTURE_AREA_HEIGHT = 350
+    /**
+     * 手势区判定高度（dp）：底部导航区 + 缓冲区。
+     *
+     * 原实现写死 350px，只在 3x 屏上约等于 117dp；这里改为按 display 密度换算。
+     * 注意该阈值刻意略大于 SystemUI 侧小白条自身的触发区（origBarHeight×2），
+     * 用于提前接管 pilfer 事件流，两者本就不是同一判据。
+     */
+    private const val GESTURE_AREA_HEIGHT_DP = 117f
+
+    /** 按当前 display 密度换算出的手势区高度（px），未初始化时按 3x 兜底 */
+    @Volatile
+    private var gestureAreaHeightPx = 0f
 
     @Volatile
     private var relayBinder: IBinder? = null
@@ -85,6 +95,7 @@ object SystemGestureRelayHooker {
             receiverRegistered = true
             try {
                 val context = chain.args[0] as Context
+                gestureAreaHeightPx = GESTURE_AREA_HEIGHT_DP * context.resources.displayMetrics.density
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(ctx: Context?, intent: Intent?) {
                         if (intent?.action != ACTION_REGISTER) return
@@ -196,7 +207,8 @@ object SystemGestureRelayHooker {
             Reflect.getIntField(listener, "screenHeight")
         }.getOrDefault(0)
         if (screenHeight <= 0) return false
-        return event.y > screenHeight - GESTURE_AREA_HEIGHT
+        val area = gestureAreaHeightPx.takeIf { it > 0f } ?: (GESTURE_AREA_HEIGHT_DP * 3f)
+        return event.y > screenHeight - area
     }
 
     /** 保存 relay binder 并回执确认链路已建立 */

@@ -1,14 +1,7 @@
 package moe.chenxy.miuiextra.hooker.systemui
 
-import android.annotation.SuppressLint
 import android.animation.ValueAnimator
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
-import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.View
@@ -230,30 +223,13 @@ object ChenVolumePanelAnimator {
     }
 
     /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步） */
-    @SuppressLint("UnspecifiedRegisterReceiverFlag") // API 33 以下分支无 flag 要求
     private fun registerLiveSync(appContext: Context) {
-        runCatching {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(context: Context?, intent: Intent?) {
-                    if (intent?.getStringExtra(PrefsLiveSync.EXTRA_PREFS_NAME) != PREFS_NAME) return
-                    @Suppress("UNCHECKED_CAST")
-                    val map = intent.getSerializableExtra(PrefsLiveSync.EXTRA_PREFS_MAP) as? Map<String, String> ?: return
-                    animOn = PrefsLiveSync.decodeBoolean(map[KEY_ENABLE], animOn)
-                    effectMode = PrefsLiveSync.decodeInt(map[KEY_EFFECT], effectMode)
-                    stepHapticOn = PrefsLiveSync.decodeBoolean(map[KEY_STEP_HAPTIC], stepHapticOn)
-                    Log.w(TAG, "[VolumeAnim] live sync, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
-                }
-            }
-            val filter = IntentFilter(PrefsLiveSync.ACTION_PREFS_CHANGED)
-            val scheduler = Handler(Looper.getMainLooper())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appContext.registerReceiver(
-                    receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler, Context.RECEIVER_EXPORTED
-                )
-            } else {
-                appContext.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)
-            }
-        }.onFailure { Log.w(TAG, "[VolumeAnim] register live sync failed", it) }
+        PrefsLiveSync.registerReceiver(appContext, PREFS_NAME) { map ->
+            animOn = PrefsLiveSync.decodeBoolean(map[KEY_ENABLE], animOn)
+            effectMode = PrefsLiveSync.decodeInt(map[KEY_EFFECT], effectMode)
+            stepHapticOn = PrefsLiveSync.decodeBoolean(map[KEY_STEP_HAPTIC], stepHapticOn)
+            Log.w(TAG, "[VolumeAnim] live sync, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
+        }
     }
 
     private fun loadPrefs() {

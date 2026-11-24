@@ -88,7 +88,7 @@
         errorLine2="                                               ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SettingsScreen.kt"
-            line="122"
+            line="113"
             column="48"/>
     </issue>
 
@@ -99,7 +99,7 @@
         errorLine2="                                       ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SubSettingsScreens.kt"
-            line="295"
+            line="284"
             column="40"/>
     </issue>
 
@@ -110,7 +110,7 @@
         errorLine2="                                     ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SubSettingsScreens.kt"
-            line="378"
+            line="369"
             column="38"/>
     </issue>
 
@@ -121,7 +121,7 @@
         errorLine2="                                   ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SubSettingsScreens.kt"
-            line="379"
+            line="370"
             column="36"/>
     </issue>
 
@@ -132,7 +132,7 @@
         errorLine2="                                        ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SubSettingsScreens.kt"
-            line="520"
+            line="513"
             column="41"/>
     </issue>
 
@@ -143,7 +143,7 @@
         errorLine2="                                                  ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SubSettingsScreens.kt"
-            line="607"
+            line="601"
             column="51"/>
     </issue>
 
@@ -154,7 +154,7 @@
         errorLine2="        ~~~~~~~~~~~~~~">
         <location
             file="src/main/java/moe/chenxy/miuiextra/ui/compose/SubSettingsScreens.kt"
-            line="613"
+            line="607"
             column="9"/>
     </issue>
 

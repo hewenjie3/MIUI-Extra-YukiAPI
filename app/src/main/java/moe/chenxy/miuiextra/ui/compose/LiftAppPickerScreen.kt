@@ -65,9 +65,7 @@ private fun loadSelected(prefs: SharedPreferences): Set<String> =
         .toSet()
 
 private fun saveSelected(context: Context, selected: Set<String>) {
-    val prefs = context.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE)
-    prefs.edit().putString(LIFT_APPS_KEY, selected.joinToString(",")).apply()
-    PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+    PrefsLiveSync.write(context, PREFS_MAIN, LIFT_APPS_KEY, selected.joinToString(","))
 }
 
 private fun loadLaunchableApps(context: Context): List<AppEntry> {
