@@ -35,6 +35,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.channels.Channel
@@ -82,7 +83,7 @@ private fun loadLaunchableApps(context: Context): List<AppEntry> {
         val label = runCatching { pm.getApplicationLabel(appInfo).toString() }.getOrDefault(pkg)
         result.add(AppEntry(pkg, label))
     }
-    return result.sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.label })
+    return result
 }
 
 /**
@@ -100,16 +101,41 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
             withContext(Dispatchers.IO) { saveSelected(context, selection) }
         }
     }
-    // 图标异步加载 + 内存缓存，避免列表滚动时在主线程解码图标造成掉帧
-    val iconCache = remember { LruCache<String, Bitmap>(64) }
+    // 图标缓存：容量覆盖全部应用，避免回滚时重复解码
+    val iconCache = remember { LruCache<String, Bitmap>(512) }
+    var iconVersion by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf(loadSelected(prefs)) }
     var query by remember { mutableStateOf("") }
     var apps by remember { mutableStateOf<List<AppEntry>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
 
     LaunchedEffect(Unit) {
-        apps = withContext(Dispatchers.IO) { loadLaunchableApps(context) }
+        // 排序只在进入页面时计算一次：已勾选置顶 + 名称序；本次会话内勾选/取消不再重排
+        val pinned = loadSelected(prefs)
+        apps = withContext(Dispatchers.IO) {
+            loadLaunchableApps(context).sortedWith(
+                compareByDescending<AppEntry> { it.packageName in pinned }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
+            )
+        }
         loading = false
+    }
+
+    // 顺序预解码图标：滚动时只从内存缓存取，避免滑动中触发 PackageManager binder 调用与解码
+    LaunchedEffect(apps) {
+        if (apps.isEmpty()) return@LaunchedEffect
+        withContext(Dispatchers.IO) {
+            var loaded = 0
+            for (entry in apps) {
+                if (iconCache.get(entry.packageName) != null) continue
+                val bitmap = runCatching {
+                    context.packageManager.getApplicationIcon(entry.packageName).toBitmap(96, 96)
+                }.getOrNull() ?: continue
+                iconCache.put(entry.packageName, bitmap)
+                if (++loaded % 12 == 0) withContext(Dispatchers.Main) { iconVersion++ }
+            }
+        }
+        iconVersion++
     }
 
     fun toggle(pkg: String) {
@@ -119,9 +145,9 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
         saveQueue.trySend(next)
     }
 
-    // 已勾选应用置顶，其余按名称排序
-    val filtered = remember(apps, query, selected) {
-        val base = if (query.isBlank()) {
+    // 过滤保持进入页面时的顺序（已勾选置顶一次），勾选状态不影响条目位置
+    val filtered = remember(apps, query) {
+        if (query.isBlank()) {
             apps
         } else {
             apps.filter {
@@ -129,10 +155,6 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
                     it.packageName.contains(query, ignoreCase = true)
             }
         }
-        base.sortedWith(
-            compareByDescending<AppEntry> { it.packageName in selected }
-                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
-        )
     }
 
     Scaffold(
@@ -194,10 +216,10 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
                     LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
                         items(items = filtered, key = { it.packageName }) { entry ->
                             AppRow(
-                                context = context,
                                 entry = entry,
                                 checked = entry.packageName in selected,
                                 iconCache = iconCache,
+                                iconVersion = iconVersion,
                                 onToggle = { toggle(entry.packageName) },
                             )
                             HorizontalDivider()
@@ -211,26 +233,14 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
 
 @Composable
 private fun AppRow(
-    context: Context,
     entry: AppEntry,
     checked: Boolean,
     iconCache: LruCache<String, Bitmap>,
+    iconVersion: Int,
     onToggle: () -> Unit,
 ) {
-    var icon by remember(entry.packageName) { mutableStateOf(iconCache.get(entry.packageName)) }
-    LaunchedEffect(entry.packageName) {
-        if (icon == null) {
-            val loaded = withContext(Dispatchers.IO) {
-                runCatching {
-                    context.packageManager.getApplicationIcon(entry.packageName).toBitmap(96, 96)
-                }.getOrNull()
-            }
-            if (loaded != null) {
-                iconCache.put(entry.packageName, loaded)
-                icon = loaded
-            }
-        }
-    }
+    // 图标由预解码协程填充，iconVersion 变化时刷新读取；行内不再发起 binder 调用
+    val icon = remember(entry.packageName, iconVersion) { iconCache.get(entry.packageName) }
     Row(
         modifier = Modifier
             .fillMaxWidth()
