@@ -4,8 +4,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.UserManager
-import moe.chenxy.miuiextra.utils.ChenUtils
-import moe.chenxy.miuiextra.view.activity.SHELL_RESTART_SYSTEMUI
+import moe.chenxy.miuiextra.util.ChenUtils
+import moe.chenxy.miuiextra.ui.SHELL_RESTART_SYSTEMUI
 
 /**
  * 用户解锁广播接收器。

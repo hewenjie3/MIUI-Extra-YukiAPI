@@ -1,8 +1,8 @@
 package moe.chenxy.miuiextra
 
 import android.app.Application
-import moe.chenxy.miuiextra.utils.DefaultSettings
-import moe.chenxy.miuiextra.utils.RemotePrefsSync
+import moe.chenxy.miuiextra.data.prefs.DefaultSettings
+import moe.chenxy.miuiextra.data.prefs.RemotePrefsSync
 
 /**
  * 模块 App 入口，负责初始化 libxposed 远程配置同步。

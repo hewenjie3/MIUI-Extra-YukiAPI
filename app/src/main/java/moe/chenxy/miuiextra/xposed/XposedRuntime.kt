@@ -3,7 +3,7 @@ package moe.chenxy.miuiextra.xposed
 import android.content.SharedPreferences
 import android.util.Log
 import io.github.libxposed.api.XposedModule
-import moe.chenxy.miuiextra.utils.DefaultSettings
+import moe.chenxy.miuiextra.data.prefs.DefaultSettings
 
 /**
  * libxposed API 102 运行时上下文。

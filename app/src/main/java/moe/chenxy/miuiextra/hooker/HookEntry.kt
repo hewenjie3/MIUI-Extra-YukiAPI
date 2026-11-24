@@ -3,11 +3,10 @@ package moe.chenxy.miuiextra.hooker
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import android.util.Log
-import moe.chenxy.miuiextra.hooker.entity.SystemHooker
-import moe.chenxy.miuiextra.hooker.entity.permission.PermissionCountdownRemover
-import moe.chenxy.miuiextra.hooker.entity.systemui.SystemUIMainHooker
-import moe.chenxy.miuiextra.hooker.entity.theme.PersonalAssistantThemeHooker
-import moe.chenxy.miuiextra.hooker.entity.theme.ThemeManagerEnhanceHooker
+import moe.chenxy.miuiextra.hooker.permission.PermissionCountdownRemover
+import moe.chenxy.miuiextra.hooker.systemui.SystemUIMainHooker
+import moe.chenxy.miuiextra.hooker.theme.PersonalAssistantThemeHooker
+import moe.chenxy.miuiextra.hooker.theme.ThemeManagerEnhanceHooker
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 
 /**

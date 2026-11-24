@@ -26,31 +26,31 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:theme="@style/Theme.MiuiExtra">
         <activity
-            android:name=".view.activity.VibratorRemapActivity"
+            android:name=".ui.VibratorRemapActivity"
             android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity">
+            android:parentActivityName=".ui.SettingsActivity">
             <meta-data
                 android:name="android.app.lib_name"
                 android:value="" />
         </activity>
         <activity
-            android:name=".view.activity.VibratorEffectRemapActivity"
+            android:name=".ui.VibratorEffectRemapActivity"
             android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity" />
+            android:parentActivityName=".ui.SettingsActivity" />
         <activity
-            android:name=".view.activity.HomeHandleCustomActivity"
+            android:name=".ui.HomeHandleCustomActivity"
             android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity" />
+            android:parentActivityName=".ui.SettingsActivity" />
         <activity
-            android:name=".view.activity.HomeHandleGlassActivity"
+            android:name=".ui.HomeHandleGlassActivity"
             android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity" />
+            android:parentActivityName=".ui.SettingsActivity" />
         <activity
-            android:name=".view.activity.LiftAppPickerActivity"
+            android:name=".ui.LiftAppPickerActivity"
             android:exported="false"
-            android:parentActivityName=".view.activity.SettingsActivity" />
+            android:parentActivityName=".ui.SettingsActivity" />
         <activity
-            android:name=".view.activity.SettingsActivity"
+            android:name=".ui.SettingsActivity"
             android:launchMode="singleTask"
             android:exported="true">
             <intent-filter>
@@ -62,7 +62,7 @@
         <activity-alias
             android:name=".SettingsActivityAlias"
             android:exported="true"
-            android:targetActivity=".view.activity.SettingsActivity">
+            android:targetActivity=".ui.SettingsActivity">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
