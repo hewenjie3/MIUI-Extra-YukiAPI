@@ -59,9 +59,6 @@ object HomeHandleAnimatorHooker {
     /** 玻璃开启时药丸保留的底色透明度，0 表示完全交给原生材质 */
     private const val GLASS_TINT_ALPHA = 0
 
-    /** 主配置文件组名（与 onHook 内 mainPrefs 同源） */
-    private const val MAIN_PREFS_GROUP = "chen_main_settings"
-
     /** 玻璃药丸目标高度：4dp 薄条放不下折射带，6dp 才能形成「厚边薄心」 */
     private const val PILL_HEIGHT_DP = 6f
 
@@ -132,12 +129,21 @@ object HomeHandleAnimatorHooker {
     private var glassCacheDark = -1f
     private var glassCacheStrength = -1f
 
+    /** 最近一次配置广播里的液态玻璃键值（编码格式）：广播可能先于远程 prefs 镜像到达，取值时优先用它 */
+    private val lastGlassValues = HashMap<String, String>(32)
+
+    /** 优先读广播快照，缺失时回落到远程 prefs */
+    private fun glassPrefInt(key: String, def: Int): Int =
+        lastGlassValues[key]?.let { PrefsLiveSync.decodeInt(it, def) } ?: mainPrefs.getInt(key, def)
+
+    private fun glassPrefBoolean(key: String, def: Boolean): Boolean =
+        lastGlassValues[key]?.let { PrefsLiveSync.decodeBoolean(it, def) }
+            ?: mainPrefs.getBoolean(key, def)
+
     /** 按设置页开关/强度刷新镜面层；强度即顶部高光的基准不透明度 */
     private fun updateGlassSurface(view: View) {
-        val enabled =
-            XposedRuntime.prefInt(MAIN_PREFS_GROUP, GlassSettings.KEY_BORDER_ENABLED, 1) != 0
-        val strength = XposedRuntime.prefInt(
-            MAIN_PREFS_GROUP,
+        val enabled = glassPrefInt(GlassSettings.KEY_BORDER_ENABLED, 1) != 0
+        val strength = glassPrefInt(
             GlassSettings.KEY_BORDER_STRENGTH,
             GlassSettings.BORDER_STRENGTH_DEFAULT,
         ).coerceIn(0, GlassSettings.BORDER_STRENGTH_MAX)
@@ -456,8 +462,6 @@ object HomeHandleAnimatorHooker {
         var previewDemoXy = false
         // 上一次广播的动画参数快照，用于识别「只改了时长」的场景
         val lastPreviewValues = HashMap<String, String>(32)
-        // 上一次广播的液态玻璃参数快照，用于识别真正变化并触发材质重建
-        val lastGlassValues = HashMap<String, String>(32)
         // 最近一次 setWindowState 回调的 NavigationBar 实例，用于纠偏时重新读取沉浸标志
         var navigationBarInstance: Any? = null
         // 输入监听/解锁广播只注册一次：导航栏可能构造多个 NavigationBarInflaterView，
@@ -623,8 +627,12 @@ object HomeHandleAnimatorHooker {
         }
 
         fun applyHomeHandleGlass(force: Boolean = false) {
-            if (!homeHandleReady || !glassEligible) return
-            val want = mainPrefs.getBoolean(GlassSettings.KEY_ENABLED, false)
+            if (!homeHandleReady || !glassEligible) {
+                if (force) Log.w("Art_Chen", "[HH] glass apply skipped: ready=$homeHandleReady eligible=$glassEligible")
+                return
+            }
+            val want = glassPrefBoolean(GlassSettings.KEY_ENABLED, false)
+            if (force) Log.w("Art_Chen", "[HH] glass apply want=$want applied=$glassApplied")
             if (!force && want == glassApplied) return
             val view = mHomeHandle
             if (!want) {
@@ -635,7 +643,7 @@ object HomeHandleAnimatorHooker {
             val paint = runCatching { Reflect.getObjectField(view, "mPaint") as? Paint }.getOrNull()
             val density = view.resources.displayMetrics.density
             val params = buildGlassParams(pillGlassBaseline(density)) { key, def ->
-                mainPrefs.getInt(key, def)
+                glassPrefInt(key, def)
             }
             // 旧版本存下的边缘/厚度远大于薄片可容纳的光学尺寸，按几何上限收敛，
             // 否则折射带会铺满整条，视觉上又退回「奶白」。
@@ -761,6 +769,7 @@ object HomeHandleAnimatorHooker {
                     ctx.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)
                 }
                 liveSyncRegistered = true
+                Log.w("Art_Chen", "[HH] live sync registered")
             }.onFailure { Log.w("Art_Chen", "[HH] register live sync failed: $it") }
         }
 

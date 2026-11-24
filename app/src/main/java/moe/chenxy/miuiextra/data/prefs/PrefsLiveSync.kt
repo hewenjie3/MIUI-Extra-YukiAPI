@@ -54,7 +54,18 @@ object PrefsLiveSync {
     fun decodeBoolean(v: String?, def: Boolean): Boolean =
         if (v != null && v.startsWith("b:")) v.substring(2) == "true" else def
 
-    /** 解码 Int（缺失或类型不符时返回默认值） */
-    fun decodeInt(v: String?, def: Int): Int =
-        if (v != null && v.startsWith("i:")) v.substring(2).toIntOrNull() ?: def else def
+    /**
+     * 解码 Int：同时兼容 Int（i:）与以字符串形式存的数值（s:）。
+     *
+     * `chen_volume_animation_effect` 在设置页按 String 写入，广播里带的是 `s:1`；
+     * 若严格只认 `i:`，运行中切换音量动效会被静默忽略，只能重启 SystemUI 才生效。
+     */
+    fun decodeInt(v: String?, def: Int): Int {
+        val raw = when {
+            v == null -> return def
+            v.startsWith("i:") || v.startsWith("s:") -> v.substring(2)
+            else -> return def
+        }
+        return raw.toIntOrNull() ?: def
+    }
 }

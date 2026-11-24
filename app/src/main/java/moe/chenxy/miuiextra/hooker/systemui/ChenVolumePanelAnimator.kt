@@ -74,6 +74,9 @@ object ChenVolumePanelAnimator {
     @Volatile
     private var liveSyncRegistered = false
 
+    /** 上下文未就绪的告警只打一次，避免拖动时刷屏 */
+    private var liveSyncCtxWarned = false
+
     /** 每个 VolumePanelViewController 实例上一次的权威音量级别（来自 State），用于推导动效方向 */
     private val lastLevels = WeakHashMap<Any, Int>()
 
@@ -210,11 +213,20 @@ object ChenVolumePanelAnimator {
         if (liveSyncRegistered) return
         val ctx = runCatching {
             (Reflect.getObjectField(controller, "mVolumeView") as? View)?.context
-        }.getOrNull() ?: return
+                ?: (Reflect.getObjectField(controller, "mContext") as? Context)
+        }.getOrNull()
+        if (ctx == null) {
+            if (!liveSyncCtxWarned) {
+                liveSyncCtxWarned = true
+                Log.w(TAG, "[VolumeAnim] live sync context not ready, will retry")
+            }
+            return
+        }
         liveSyncRegistered = true
         // 注册前补读一次远程配置，覆盖「开机后到首次调音量之间改过设置」的情况
         loadPrefs()
         registerLiveSync(ctx.applicationContext ?: ctx)
+        Log.w(TAG, "[VolumeAnim] live sync registered, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
     }
 
     /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步） */
