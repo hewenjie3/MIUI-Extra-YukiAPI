@@ -1,5 +1,6 @@
 package moe.chenxy.miuiextra.hooker.systemui
 
+import android.annotation.SuppressLint
 import android.animation.ValueAnimator
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -185,6 +186,7 @@ object ChenVolumePanelAnimator {
     }
 
     /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步） */
+    @SuppressLint("UnspecifiedRegisterReceiverFlag") // API 33 以下分支无 flag 要求
     private fun registerLiveSync() {
         runCatching {
             val app = Reflect.callStaticMethod(

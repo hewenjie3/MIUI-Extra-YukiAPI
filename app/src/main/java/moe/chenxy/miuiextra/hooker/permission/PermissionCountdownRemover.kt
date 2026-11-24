@@ -1,5 +1,6 @@
 package moe.chenxy.miuiextra.hooker.permission
 
+import android.annotation.SuppressLint
 import android.os.CountDownTimer
 import android.os.Handler
 import android.util.Log
@@ -67,6 +68,7 @@ object PermissionCountdownRemover {
     /**
      * 通用 CountDownTimer 读秒（部分权限确认弹窗仍在使用）。
      */
+    @SuppressLint("SoonBlockedPrivateApi") // targetSdk 35 起该字段会被隐藏 API 拦截，失败由 runCatching 降级
     private fun hookCountDownTimer() {
         runCatching {
             val timerClass = Reflect.loadClassOrNull("android.os.CountDownTimer") ?: return

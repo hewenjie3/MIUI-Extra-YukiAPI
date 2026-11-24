@@ -46,50 +46,6 @@
     </issue>
 
     <issue
-        id="SoonBlockedPrivateApi"
-        message="Reflective access to mMillisInFuture will throw an exception when targeting API 35 and above"
-        errorLine1="                            CountDownTimer::class.java"
-        errorLine2="                            ^">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/hooker/permission/PermissionCountdownRemover.kt"
-            line="81"
-            column="29"/>
-    </issue>
-
-    <issue
-        id="UnspecifiedRegisterReceiverFlag"
-        message="`receiver` is missing `RECEIVER_EXPORTED` or `RECEIVER_NOT_EXPORTED` flag for unprotected broadcasts registered for moe.chenxy.miuiextra.action.PREFS_CHANGED"
-        errorLine1="                app.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)"
-        errorLine2="                ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/hooker/systemui/ChenVolumePanelAnimator.kt"
-            line="212"
-            column="17"/>
-    </issue>
-
-    <issue
-        id="UnspecifiedRegisterReceiverFlag"
-        message="`receiver` is missing `RECEIVER_EXPORTED` or `RECEIVER_NOT_EXPORTED` flag for unprotected broadcasts registered for moe.chenxy.miuiextra.action.PREFS_CHANGED"
-        errorLine1="                    ctx.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, scheduler)"
-        errorLine2="                    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/hooker/systemui/HomeHandleAnimatorHooker.kt"
-            line="743"
-            column="21"/>
-    </issue>
-
-    <issue
-        id="UnspecifiedRegisterReceiverFlag"
-        message="`receiver` is missing `RECEIVER_EXPORTED` or `RECEIVER_NOT_EXPORTED` flag for unprotected broadcasts registered for moe.chenxy.miuiextra.action.PREFS_CHANGED"
-        errorLine1="            ctx.registerReceiver(receiver, filter, PrefsLiveSync.PREFS_SYNC_PERMISSION, null)"
-        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
-        <location
-            file="src/main/java/moe/chenxy/miuiextra/hooker/framework/ImmersiveWindowHooker.kt"
-            line="223"
-            column="13"/>
-    </issue>
-
-    <issue
         id="GradleDependency"
         message="A newer version of org.jetbrains.kotlin.plugin.compose than 2.0.21 is available: 2.3.21"
         errorLine1="kotlin = &quot;2.0.21&quot;"

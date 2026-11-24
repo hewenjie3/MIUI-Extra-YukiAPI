@@ -390,7 +390,7 @@ object HomeHandleAnimatorHooker {
     private lateinit var pressedSettings: HomeHandleSettings
     private lateinit var onHomeSettings: HomeHandleSettings
 
-    @SuppressLint("DiscouragedApi")
+    @SuppressLint("DiscouragedApi", "UnspecifiedRegisterReceiverFlag") // API 33 以下 registerReceiver 分支无 flag 要求
     fun onHook() {
         val isAboveU = ChenUtils.isAboveAndroidVersion(ChenUtils.Companion.AndroidVersion.U)
         var mContext: Context? = null

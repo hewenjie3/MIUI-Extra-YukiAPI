@@ -1,5 +1,6 @@
 package moe.chenxy.miuiextra.hooker.framework
 
+import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -196,6 +197,7 @@ object ImmersiveWindowHooker {
         }.getOrDefault(false)
     }
 
+    @SuppressLint("UnspecifiedRegisterReceiverFlag") // API 33 以下分支无 flag 要求
     private fun installReceiver(ctx: Context) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
