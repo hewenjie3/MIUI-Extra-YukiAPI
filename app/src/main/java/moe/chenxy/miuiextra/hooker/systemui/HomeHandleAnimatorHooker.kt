@@ -19,6 +19,7 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.InputEvent
 import android.view.MotionEvent
@@ -86,6 +87,10 @@ object HomeHandleAnimatorHooker {
 
     @Volatile
     private var pillBaseDensity = 0f
+
+    /** 候选基准高度与首次出现时刻：连续两次相同采样且间隔足够才锁定，过滤动画中的瞬时值 */
+    private var pendingBaseHeight = 0f
+    private var pendingBaseAt = 0L
 
     /** 药丸几何字段（NavigationHandle 公共字段，安装 onDraw hook 时缓存） */
     private var pillRectField: Field? = null
@@ -166,8 +171,19 @@ object HomeHandleAnimatorHooker {
         // 反复取最大值会把基准锁到动画峰值上，导致常态药丸永远偏小。
         // 换屏/多显示器时密度变化，需要重新学习基准。
         if (pillBaseHeightPx <= 0f || density != pillBaseDensity) {
-            pillBaseHeightPx = raw.height()
-            pillBaseDensity = density
+            val now = SystemClock.uptimeMillis()
+            val sample = raw.height()
+            // 连续两次（间隔 ≥120ms）采到同一高度才认为处于静止状态，
+            // 避免首帧恰好落在按压/脉冲动画中把基准锁成收缩值
+            if (sample > 0f && abs(sample - pendingBaseHeight) < 0.5f &&
+                now - pendingBaseAt >= 120L
+            ) {
+                pillBaseHeightPx = sample
+                pillBaseDensity = density
+            } else {
+                pendingBaseHeight = sample
+                pendingBaseAt = now
+            }
         }
         val base = if (pillBaseHeightPx > 0f) pillBaseHeightPx else raw.height()
         val target = PILL_HEIGHT_DP * density
@@ -421,6 +437,8 @@ object HomeHandleAnimatorHooker {
         // 「跟手」开关与跟手行程（像素），替代原先被夹在 ±36px 内、几乎无效的移动逻辑
         var followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
         var followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
+        /** Turbo 开关：随配置广播缓存，避免每个 MOVE 事件都读远程配置 */
+        var turboMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
 
         var homeHandleReady = false
         var liveSyncRegistered = false
@@ -755,6 +773,7 @@ object HomeHandleAnimatorHooker {
             disableHomeHandleMovement = mainPrefs.getBoolean("home_handle_disable_move_event", false)
             followEnabled = mainPrefs.getBoolean("home_handle_follow_enabled", true)
             followMaxVal = mainPrefs.getInt("home_handle_follow_max", 160).toFloat()
+            turboMode = mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)
         }
 
         /**
@@ -1063,108 +1082,109 @@ object HomeHandleAnimatorHooker {
         // Cache Screen Height. IPC is expensive
         var screenRealHeight: Int
         var screenHeight: Int
+        /** 主线程处理体；入参事件由调用方负责回收 */
+        fun handleInputEvent(motionEvent: MotionEvent, fromRelay: Boolean) {
+            if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN
+                && (systemHandleHidden || isHidden
+                        // 未同步到系统隐藏状态时（hook 不可用）回退到 alpha 判据
+                        || (!hideStateSynced && mHomeHandle.alpha == 0f)
+                        || mHomeHandle.scaleX <= 0f || mHomeHandle.scaleY <= 0f
+                        || mHomeHandle.windowVisibility != View.VISIBLE)) {
+                // drop if the handle is hidden by the system (immersive/keyguard) or by user settings,
+                // or the handle is not laid out yet.
+                // MODIFIED: 不再仅用 mHomeHandle.alpha == 0f 判定——该 alpha 由 MIUI
+                //  HomeHandleVisibilityController 与模块共同写入，会误把正常点击丢弃
+                //  （表现为「点击小白条无响应」）；仅在本模块未能同步系统状态时回退用它。
+                return
+            }
+
+            if (disableHomeHandleMovement && motionEvent.actionMasked == MotionEvent.ACTION_MOVE) {
+                // drop if disable home handle movement
+                return
+            }
+
+            screenRealHeight = getScreenRealHeight(mContext!!)
+            screenHeight = getScreenHeight(mContext!!)
+            val isNavigationBarArea: Boolean =
+                if (!isAboveU && screenRealHeight - screenHeight > 1) {
+                    motionEvent.y > screenHeight
+                } else {
+                    // on U, look like the real height - orig bar height is better
+                    // MODIFIED: 触发区由 origBarHeight 扩大一倍——原 60px 过窄，
+                    //  手指按在小白条偏上位置时 DOWN 被丢弃导致完全不跟手
+                    motionEvent.y > screenRealHeight - origBarHeight * 2
+                }
+
+            if (isNavigationBarArea) {
+                if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN) {
+                    if (!mIsInHome || mHomeHandle.alpha != 0f) {
+                        opacityHomeHandle(EventType.PRESSED)
+                        animateHomeHandleXYToNormal(EventType.PRESSED)
+                    }
+                    baseX = motionEvent.x
+                    baseY = motionEvent.y
+                    motionTriggered = true
+                }
+            }
+
+            // 跟手闭环：DOWN -> PRESSED；MOVE -> 按开关跟随手指（行程 followMaxVal）；UP -> 回落基准态
+            if (motionEvent.actionMasked == MotionEvent.ACTION_MOVE && motionTriggered) {
+                cancelHomeHandleXYAnim()
+                if (followEnabled && orientation == 0) {
+                    // Turbo 跟手系数 1.0（1:1 完全跟手），普通模式 0.45；随广播刷新以支持运行中切换
+                    val factorY = if (turboMode) 1.0f else 0.45f
+                    val factorX = 0.45f
+                    // MODIFIED: 行程上限需同时容纳跟手行程与自定义负向偏移，
+                    //  否则设置 -200 偏移时跟手阶段最多只能到 -160，松手后又跳到 -200。
+                    val travel = kotlin.math.max(followMaxVal, kotlin.math.abs(yOffset))
+                    val offsetNeeded = -(baseY - motionEvent.y) * factorY + yOffset
+                    mHomeHandle.translationY = offsetNeeded.coerceIn(-travel, travel)
+                    mHomeHandle.translationX = (-(baseX - motionEvent.x) * factorX)
+                        .coerceIn(-travel, travel)
+                }
+            }
+
+            // ACTION_CANCEL 的两种来源必须区分：
+            //  1) monitor 通道的 CANCEL：pilfer 抢占通知，手指仍在屏幕上，
+            //     后续 MOVE/UP 由 relay 通道接管，保持 PRESSED 等待真实松手；
+            //  2) relay 通道的 CANCEL：物理事件流真正结束，按松手处理。
+            // 不再使用固定超时兜底，否则按住不动超过阈值会被提前松开。
+            if ((motionEvent.actionMasked == MotionEvent.ACTION_UP
+                        || motionEvent.actionMasked == MotionEvent.ACTION_CANCEL)
+                && motionTriggered
+            ) {
+                if (motionEvent.actionMasked == MotionEvent.ACTION_CANCEL
+                    && !fromRelay
+                    && ChenInputEventDispatcher.isRelayConfirmed()
+                ) {
+                    // pilfer 抢占通知：手指仍在屏幕上，保持 PRESSED 等待 relay 通道的真实 UP
+                } else {
+                    releaseGesture()
+                }
+            }
+        }
+
         fun onInputEvent(inputEvent: InputEvent, fromRelay: Boolean) {
             // inflateLayout 之前 mHomeHandle 尚未赋值，直接丢弃避免 lateinit 未初始化崩溃
             if (!homeHandleReady) return
-            if (inputEvent is MotionEvent) {
-                // 仅过滤高频 MOVE。DOWN/UP/CANCEL 必须无条件投递：
-                // motionTriggered 由主线程更新，若在输入线程据此丢弃 UP，
-                // 快速点击时 UP 会先于 DOWN 的处理到达而被丢掉，松手信号永久丢失。
-                if (!motionTriggered && inputEvent.actionMasked == MotionEvent.ACTION_MOVE) {
-                    return
-                }
-                // obtain the event to local runnable to fix the race condition
-                val motionEvent = MotionEvent.obtain(inputEvent)
-                val posted = mHandler?.post {
-                    if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN
-                        && (systemHandleHidden || isHidden
-                                // 未同步到系统隐藏状态时（hook 不可用）回退到 alpha 判据
-                                || (!hideStateSynced && mHomeHandle.alpha == 0f)
-                                || mHomeHandle.scaleX <= 0f || mHomeHandle.scaleY <= 0f
-                                || mHomeHandle.windowVisibility != View.VISIBLE)) {
-                        // drop if the handle is hidden by the system (immersive/keyguard) or by user settings,
-                        // or the handle is not laid out yet.
-                        // MODIFIED: 不再仅用 mHomeHandle.alpha == 0f 判定——该 alpha 由 MIUI
-                        //  HomeHandleVisibilityController 与模块共同写入，会误把正常点击丢弃
-                        //  （表现为「点击小白条无响应」）；仅在本模块未能同步系统状态时回退用它。
-                        motionEvent.recycle()
-                        return@post
-                    }
-
-                    if (disableHomeHandleMovement && motionEvent.actionMasked == MotionEvent.ACTION_MOVE) {
-                        // drop if disable home handle movement
-                        motionEvent.recycle()
-                        return@post
-                    }
-
-                    screenRealHeight = getScreenRealHeight(mContext!!)
-                    screenHeight = getScreenHeight(mContext!!)
-                    // onInputEvent will be done if mHandler post, so the original motionEvent will be recycled,
-                    // so that we use the copy of event and recycle by ourself
-                    val isNavigationBarArea: Boolean =
-                        if (!isAboveU && screenRealHeight - screenHeight > 1) {
-                            motionEvent.y > screenHeight
-                        } else {
-                            // on U, look like the real height - orig bar height is better
-                            // MODIFIED: 触发区由 origBarHeight 扩大一倍——原 60px 过窄，
-                            //  手指按在小白条偏上位置时 DOWN 被丢弃导致完全不跟手
-                            motionEvent.y > screenRealHeight - origBarHeight * 2
-                        }
-
-                    if (isNavigationBarArea) {
-                        if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN) {
-                            if (!mIsInHome || mHomeHandle.alpha != 0f) {
-                                opacityHomeHandle(EventType.PRESSED)
-                                animateHomeHandleXYToNormal(EventType.PRESSED)
-                            }
-                            baseX = motionEvent.x
-                            baseY = motionEvent.y
-                            motionTriggered = true
-                        }
-                    }
-
-                    // 跟手闭环：DOWN -> PRESSED；MOVE -> 按开关跟随手指（行程 followMaxVal）；UP -> 回落基准态
-                    if (motionEvent.actionMasked == MotionEvent.ACTION_MOVE && motionTriggered) {
-                        cancelHomeHandleXYAnim()
-                        if (followEnabled && orientation == 0) {
-                            // Turbo 跟手系数 1.0（1:1 完全跟手），普通模式 0.45；实时读取以支持运行中切换
-                            val factorY =
-                                if (mainPrefs.getBoolean("chen_home_handle_anim_turbo_mode", false)) 1.0f
-                                else 0.45f
-                            val factorX = 0.45f
-                            // MODIFIED: 行程上限需同时容纳跟手行程与自定义负向偏移，
-                            //  否则设置 -200 偏移时跟手阶段最多只能到 -160，松手后又跳到 -200。
-                            val travel = kotlin.math.max(followMaxVal, kotlin.math.abs(yOffset))
-                            val offsetNeeded = -(baseY - motionEvent.y) * factorY + yOffset
-                            mHomeHandle.translationY = offsetNeeded.coerceIn(-travel, travel)
-                            mHomeHandle.translationX = (-(baseX - motionEvent.x) * factorX)
-                                .coerceIn(-travel, travel)
-                        }
-                    }
-
-                    // ACTION_CANCEL 的两种来源必须区分：
-                    //  1) monitor 通道的 CANCEL：pilfer 抢占通知，手指仍在屏幕上，
-                    //     后续 MOVE/UP 由 relay 通道接管，保持 PRESSED 等待真实松手；
-                    //  2) relay 通道的 CANCEL：物理事件流真正结束，按松手处理。
-                    // 不再使用固定超时兜底，否则按住不动超过阈值会被提前松开。
-                    if ((motionEvent.actionMasked == MotionEvent.ACTION_UP
-                                || motionEvent.actionMasked == MotionEvent.ACTION_CANCEL)
-                        && motionTriggered
-                    ) {
-                        if (motionEvent.actionMasked == MotionEvent.ACTION_CANCEL
-                            && !fromRelay
-                            && ChenInputEventDispatcher.isRelayConfirmed()
-                        ) {
-                            // pilfer 抢占通知：手指仍在屏幕上，保持 PRESSED 等待 relay 通道的真实 UP
-                        } else {
-                            releaseGesture()
-                        }
-                    }
-                    motionEvent.recycle()
-                } ?: false
-                // post 失败（Handler 为空 / Looper 正在退出）时 runnable 不会执行，需在此回收
-                if (!posted) motionEvent.recycle()
+            if (inputEvent !is MotionEvent) return
+            // 仅过滤高频 MOVE；DOWN/UP/CANCEL 必须无条件投递，否则快速点击时松手信号可能丢失
+            if (!motionTriggered && inputEvent.actionMasked == MotionEvent.ACTION_MOVE) return
+            // dispatcher 的事件本就交付在主线程，直接处理，避免每个事件额外 obtain + post
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                handleInputEvent(inputEvent, fromRelay)
+                return
             }
+            val motionEvent = MotionEvent.obtain(inputEvent)
+            val posted = mHandler?.post {
+                try {
+                    handleInputEvent(motionEvent, fromRelay)
+                } finally {
+                    motionEvent.recycle()
+                }
+            } ?: false
+            // post 失败（Handler 为空 / Looper 正在退出）时 runnable 不会执行，需在此回收
+            if (!posted) motionEvent.recycle()
         }
 
         fun onUserPresent() {

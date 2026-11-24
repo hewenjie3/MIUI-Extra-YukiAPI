@@ -89,6 +89,10 @@ object ChenVolumePanelAnimator {
     /** VolumeUtil.performHapticFeedback(Handler, View, int)，步进触感热路径缓存 */
     private var volumeHapticMethod: java.lang.reflect.Method? = null
 
+    /** 滑块监听器的 mColumn 字段与 VolumeColumn#getTracking，拖动热路径缓存 */
+    private var columnField: java.lang.reflect.Field? = null
+    private var trackingMethod: java.lang.reflect.Method? = null
+
     fun onHook() {
         loadPrefs()
         // 提前解析官方震动入口，避免每档音量震动都做 Class.forName + 方法匹配
@@ -172,8 +176,16 @@ object ChenVolumePanelAnimator {
                     // 边界由官方震动，跳过
                     if (progress <= seekBar.min || progress >= seekBar.max) return@runCatching
                     val instance = chain.thisObject ?: return@runCatching
-                    val column = Reflect.getObjectField(instance, "mColumn")
-                    val tracking = Reflect.callMethod(column, "getTracking") as? Boolean ?: false
+                    // 拖动热路径（60~120Hz）：Field/Method 首次解析后缓存，避免每帧扫反射
+                    val field = columnField
+                        ?: Reflect.findField(instance.javaClass, "mColumn").also { columnField = it }
+                    val column = field.get(instance) ?: return@runCatching
+                    val tracking = runCatching {
+                        val method = trackingMethod
+                            ?: Reflect.findMethod(column.javaClass, "getTracking", paramCount = 0)
+                                .also { trackingMethod = it }
+                        method.invoke(column) as? Boolean ?: false
+                    }.getOrDefault(false)
                     if (!tracking) return@runCatching
                     val level = progressToLevel(seekBar.max, progress)
                     if (lastSliderLevels[instance] == level) return@runCatching

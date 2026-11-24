@@ -47,8 +47,11 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         appContext = context.applicationContext
         GROUPS.forEach { group ->
             val prefs = context.getSharedPreferences(group, Context.MODE_PRIVATE)
-            val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, _ ->
-                worker.execute { push(group, changed) }
+            val listener = SharedPreferences.OnSharedPreferenceChangeListener { changed, key ->
+                if (key != null) {
+                    val changedKey: String = key
+                    worker.execute { pushKey(group, changed, changedKey) }
+                }
             }
             listeners.add(listener)
             prefs.registerOnSharedPreferenceChangeListener(listener)
@@ -87,6 +90,17 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         }
     }
 
+    /** 单个 key 变化时只推送该 key，避免每次写入都做全量镜像 */
+    private fun pushKey(group: String, prefs: SharedPreferences, key: String) {
+        val service = service ?: return
+        val value = prefs.all[key] ?: return
+        runCatching {
+            val editor = service.getRemotePreferences(group).edit()
+            putValue(editor, key, value)
+            editor.commit()
+        }.onFailure { Log.w(TAG, "[RemotePrefs] sync $group/$key failed", it) }
+    }
+
     private fun push(group: String, prefs: SharedPreferences) {
         val service = service
         val values = prefs.all
@@ -94,17 +108,20 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         if (values.isEmpty()) return
         runCatching {
             val editor = service.getRemotePreferences(group).edit()
-            values.forEach { (key, value) ->
-                when (value) {
-                    is Boolean -> editor.putBoolean(key, value)
-                    is Int -> editor.putInt(key, value)
-                    is Long -> editor.putLong(key, value)
-                    is Float -> editor.putFloat(key, value)
-                    is String -> editor.putString(key, value)
-                    is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
-                }
-            }
+            values.forEach { (key, value) -> if (value != null) putValue(editor, key, value) }
             editor.commit()
         }.onFailure { Log.w(TAG, "[RemotePrefs] sync $group failed", it) }
+    }
+
+    /** 按值类型写入远程配置；不支持的类型直接跳过 */
+    private fun putValue(editor: SharedPreferences.Editor, key: String, value: Any) {
+        when (value) {
+            is Boolean -> editor.putBoolean(key, value)
+            is Int -> editor.putInt(key, value)
+            is Long -> editor.putLong(key, value)
+            is Float -> editor.putFloat(key, value)
+            is String -> editor.putString(key, value)
+            is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+        }
     }
 }
