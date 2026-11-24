@@ -91,4 +91,13 @@
     <string name="home_handle_offset_y_title">Y軸偏移</string>
     <string name="optimize_global_action_title">Optimize Power UI</string>
     <string name="optimize_global_action_summary">Optimize the blur background and animation</string>
+    <string name="title_activity_settings">MIUI Extra</string>
+    <string name="vibrator_remap_strength_title">震動強度 (1-3)</string>
+    <string name="vibrator_remap_strength_summary">重映射震動強度：1 = 最弱，3 = 最強</string>
+    <string name="coolapk_title">CoolAPK</string>
+    <string name="weibo_title">微博</string>
+    <string name="home_handle_follow_title">跟隨手指</string>
+    <string name="home_handle_follow_summary">按壓導航區域時，手勢條跟隨手指移動</string>
+    <string name="home_handle_follow_max_title">跟隨範圍 (px)</string>
+    <string name="home_handle_custom_header">跟隨與狀態</string>
 </resources>

@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">MIUI Extra</string>
     <!-- Settings Activity Title -->
-<!--    <string name="title_activity_settings">MIUI Extra</string>-->
+    <string name="title_activity_settings">MIUI Extra</string>
 
     <string name="misc_header">杂项</string>
     <string name="refresh_rate_header">刷新率</string>
@@ -96,4 +96,12 @@
 
     <string name="optimize_global_action_title">优化电源选项界面</string>
     <string name="optimize_global_action_summary">优化模糊背景和进入/退出动画</string>
+    <string name="vibrator_remap_strength_title">震动强度 (1-3)</string>
+    <string name="vibrator_remap_strength_summary">重映射震动强度：1 = 最弱，3 = 最强</string>
+    <string name="coolapk_title">CoolAPK</string>
+    <string name="weibo_title">微博</string>
+    <string name="home_handle_follow_title">跟随手指</string>
+    <string name="home_handle_follow_summary">按压导航区域时，手势条跟随手指移动</string>
+    <string name="home_handle_follow_max_title">跟随范围 (px)</string>
+    <string name="home_handle_custom_header">跟随与状态</string>
 </resources>
