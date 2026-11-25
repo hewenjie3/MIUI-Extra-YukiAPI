@@ -2,6 +2,8 @@ package moe.chenxy.miuiextra.data.prefs
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import io.github.libxposed.service.XposedService
 import io.github.libxposed.service.XposedServiceHelper
@@ -58,13 +60,13 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
             prefs.registerOnSharedPreferenceChangeListener(listener)
         }
         if (!bindServiceListener()) {
-            // 框架服务可能尚未就绪：延迟重试一次，避免镜像链路永久缺失
-            worker.execute {
-                Thread.sleep(2000L)
+            // 框架服务可能尚未就绪：延迟重试一次，避免镜像链路永久缺失。
+            // 用主线程的延迟任务而不是在 worker 内 sleep，避免阻塞配置推送队列
+            Handler(Looper.getMainLooper()).postDelayed({
                 if (service == null && !bindServiceListener()) {
                     Log.w(TAG, "[RemotePrefs] register service listener retry failed")
                 }
-            }
+            }, 2000L)
         }
     }
 

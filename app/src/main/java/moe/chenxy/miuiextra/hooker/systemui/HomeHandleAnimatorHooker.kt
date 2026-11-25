@@ -1106,20 +1106,20 @@ object HomeHandleAnimatorHooker {
                 return
             }
 
-            screenRealHeight = getScreenRealHeight(mContext!!)
-            screenHeight = getScreenHeight(mContext!!)
-            val isNavigationBarArea: Boolean =
-                if (!isAboveU && screenRealHeight - screenHeight > 1) {
-                    motionEvent.y > screenHeight
-                } else {
-                    // on U, look like the real height - orig bar height is better
-                    // MODIFIED: 触发区由 origBarHeight 扩大一倍——原 60px 过窄，
-                    //  手指按在小白条偏上位置时 DOWN 被丢弃导致完全不跟手
-                    motionEvent.y > screenRealHeight - origBarHeight * 2
-                }
-
-            if (isNavigationBarArea) {
-                if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN) {
+            // 触发区判定只在 DOWN 时进行，MOVE 高频事件无需重复取屏幕尺寸
+            if (motionEvent.actionMasked == MotionEvent.ACTION_DOWN) {
+                screenRealHeight = getScreenRealHeight(mContext!!)
+                screenHeight = getScreenHeight(mContext!!)
+                val isNavigationBarArea: Boolean =
+                    if (!isAboveU && screenRealHeight - screenHeight > 1) {
+                        motionEvent.y > screenHeight
+                    } else {
+                        // on U, look like the real height - orig bar height is better
+                        // MODIFIED: 触发区由 origBarHeight 扩大一倍——原 60px 过窄，
+                        //  手指按在小白条偏上位置时 DOWN 被丢弃导致完全不跟手
+                        motionEvent.y > screenRealHeight - origBarHeight * 2
+                    }
+                if (isNavigationBarArea) {
                     if (!mIsInHome || mHomeHandle.alpha != 0f) {
                         opacityHomeHandle(EventType.PRESSED)
                         animateHomeHandleXYToNormal(EventType.PRESSED)
@@ -1700,15 +1700,22 @@ object HomeHandleAnimatorHooker {
     private var sRealSizes = arrayOfNulls<Point>(2)
 
     /** 上次缓存真实尺寸时的 displayMetrics 指纹：折叠/展开、改分辨率后据此失效缓存 */
-    private var sRealSizeKey = ""
+    private var sRealSizeWidth = -1
+    private var sRealSizeHeight = -1
+    private var sRealSizeDensity = 0f
 
     private fun getScreenRealHeight(context: Context): Int {
         val metrics = context.resources?.displayMetrics
         val horizontal = context.resources?.configuration?.orientation == 1
         val index = if (horizontal) 0 else 1
-        val key = "${metrics?.widthPixels}x${metrics?.heightPixels}@${metrics?.density}"
-        if (key != sRealSizeKey) {
-            sRealSizeKey = key
+        // 用整型三元组做缓存指纹，避免每个输入事件新建字符串
+        val width = metrics?.widthPixels ?: 0
+        val height = metrics?.heightPixels ?: 0
+        val density = metrics?.density ?: 0f
+        if (width != sRealSizeWidth || height != sRealSizeHeight || density != sRealSizeDensity) {
+            sRealSizeWidth = width
+            sRealSizeHeight = height
+            sRealSizeDensity = density
             sRealSizes = arrayOfNulls(2)
         }
         sRealSizes[index]?.let { return it.y }

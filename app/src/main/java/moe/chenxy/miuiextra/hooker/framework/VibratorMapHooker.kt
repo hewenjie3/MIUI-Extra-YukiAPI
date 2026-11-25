@@ -1,5 +1,6 @@
 package moe.chenxy.miuiextra.hooker.framework
 
+import android.content.SharedPreferences
 import android.os.SystemClock
 import android.os.VibrationEffect
 import moe.chenxy.miuiextra.util.ChenUtils
@@ -17,10 +18,49 @@ import java.util.concurrent.ConcurrentHashMap
  * @since 2024-06-22
  */
 object VibratorMapHooker {
-    private val vibratorPrefs
-        get() = XposedRuntime.remotePreferences("chen_vibrator_settings")
-    private val vibratorEffectPrefs
-        get() = XposedRuntime.remotePreferences("chen_vibrator_effect_settings")
+    /** 远程 prefs 句柄：首次取到即缓存，避免振动热路径反复向框架索取句柄 */
+    @Volatile
+    private var mainPrefsRef: SharedPreferences? = null
+
+    @Volatile
+    private var effectPrefsRef: SharedPreferences? = null
+
+    private val vibratorPrefs: SharedPreferences?
+        get() = mainPrefsRef ?: XposedRuntime.remotePreferences("chen_vibrator_settings")
+            ?.also { mainPrefsRef = it }
+
+    private val vibratorEffectPrefs: SharedPreferences?
+        get() = effectPrefsRef ?: XposedRuntime.remotePreferences("chen_vibrator_effect_settings")
+            ?.also { effectPrefsRef = it }
+
+    /** 开关/强度/时长映射的缓存有效期：振动热路径按 TTL 批量刷新，避免每次振动多次跨进程读取 */
+    private const val PREFS_CACHE_TTL_MS = 500L
+
+    @Volatile
+    private var prefsCachedAt = 0L
+
+    @Volatile
+    private var remapEnabled = false
+
+    @Volatile
+    private var effectRemapEnabled = false
+
+    @Volatile
+    private var remapStrengthLevel = 2
+
+    /** 时长区间 → 效果 ID（1-10 / 11-20 / 21-40 / 41-70 / 71-500） */
+    @Volatile
+    private var rangeEffectIds: LongArray = longArrayOf(5L, 7L, 8L, 3L, 1L)
+
+    /**
+     * 本次振动是否已被重映射，供 [VibratorController#setAmplitude] 抑制官方振幅下发。
+     *
+     * 振动请求在振动管线线程上串行执行，「写入 → 读取」分处同一条调用链的不同方法，
+     * 必须用跨调用可见的标志而非局部变量；不能改为 ThreadLocal——若振幅下发发生
+     * 在线程切换后，读不到标志会恢复官方振幅，重新触发小米 13 Ultra 的内核 panic。
+     */
+    @Volatile
+    private var remapInFlight = false
 
     @Volatile
     private var mLastPerformEffect: Long = 0
@@ -59,9 +99,6 @@ object VibratorMapHooker {
     private val longType = java.lang.Long.TYPE
     private val floatType = java.lang.Float.TYPE
 
-    @Volatile
-    var needRemap = false
-
     fun onHook() {
         // HyperOS4(Android17) 调整了振动相关方法签名，先探测系统实际签名再注册 Hook
         val vibratorController = Reflect.loadClass("com.android.server.vibrator.VibratorController")
@@ -90,10 +127,11 @@ object VibratorMapHooker {
             val millis = if (isNewVibratorOn) args[2] as Long else args[0] as Long
             val vibrationId = if (isNewVibratorOn) args[0] as Long else args[1] as Long
             val stepId = if (isNewVibratorOn) args[1] as Long else 0L
-            needRemap =
-                getBoolean(vibratorPrefs, "enable_vibrator_remap", false) && millis < 500
+            refreshPrefsCache()
+            val remapThis = remapEnabled && millis < 500
+            remapInFlight = remapThis
 
-            if (needRemap) {
+            if (remapThis) {
                 val id = mapMillisRangeToID(millis)
                 if (id != -1L) {
                     val instance = chain.thisObject ?: return@intercept chain.proceed()
@@ -116,7 +154,8 @@ object VibratorMapHooker {
         )
         onPrebaked.intercept { chain ->
             val args = chain.args
-            if (getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)) {
+            refreshPrefsCache()
+            if (effectRemapEnabled) {
                 initEffectMap()
                 // 新签名中 PrebakedSegment 为第 3 个参数
                 val segment = if (isNewPrebakedOn) args[2] else args[0]
@@ -135,7 +174,7 @@ object VibratorMapHooker {
             vibratorController, "setAmplitude", parameterTypes = arrayOf(floatType)
         )
         setAmplitude.intercept { chain ->
-            if (needRemap) null else chain.proceed()
+            if (remapInFlight) null else chain.proceed()
         }
 
         // HyperOS4(Android17) 中 startVibrating 由 startVibrating(long) 变为 startVibrating(long, float)
@@ -154,13 +193,14 @@ object VibratorMapHooker {
         startVibrating.intercept { chain ->
             // 新旧签名中第 1 个参数均为振动时长
             val millis = chain.args[0] as Long
-            needRemap =
-                getBoolean(vibratorPrefs, "enable_vibrator_remap", false) && millis < 500
+            refreshPrefsCache()
+            val remapThis = remapEnabled && millis < 500
+            remapInFlight = remapThis
 
             // HyperOS4(Android17) 振动链路不再经过 VibratorController#on，
             // 重映射改在 SetAmplitudeVibratorStep#startVibrating 内执行；
             // instance 的 vibrator 字段为 HalVibrator，运行时实现是 VintfHalVibrator$DefaultHalVibrator
-            if (needRemap) {
+            if (remapThis) {
                 val mappedId = mapMillisRangeToID(millis)
                 if (mappedId != -1L) {
                     val instance = chain.thisObject ?: return@intercept chain.proceed()
@@ -185,16 +225,13 @@ object VibratorMapHooker {
         // 特效映射必须在此改写 segment 的 mEffectId 才能生效。
         // 两条路径均探测注册，互不影响：老系统走 startVibrating，HyperOS4 走 play
         val remapSegment: (Any) -> Unit = remapSegment@{ segment ->
-            val remapEnabled = getBoolean(vibratorPrefs, "enable_vibrator_remap", false)
-            val effectRemapEnabled =
-                getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)
+            refreshPrefsCache()
 
             // 强度滑条同步写入 PrebakedSegment.mEffectStrength（日常触感几乎全为
             // prebaked 效果，任一震动重映射开关开启时即生效）
             if (remapEnabled || effectRemapEnabled) {
                 // 滑条 1-3（弱/标准/强）→ 框架 EFFECT_STRENGTH_LIGHT/MEDIUM/STRONG（0-2）
-                val strength = (getInt(vibratorPrefs, "vibrator_remap_strength", 2) - 1)
-                    .coerceIn(0, 2)
+                val strength = (remapStrengthLevel - 1).coerceIn(0, 2)
                 runCatching {
                     Reflect.setIntField(segment, "mEffectStrength", strength)
                 }
@@ -250,29 +287,45 @@ object VibratorMapHooker {
     /**
      * 重映射振动强度为用户可配置项
      * （chen_vibrator_settings#vibrator_remap_strength，范围 1-3，默认 2）。
-     * UI 滑条 1-3（弱/标准/强）换算为框架 EFFECT_STRENGTH_LIGHT/MEDIUM/STRONG（0-2），
-     * 旧实现直接透传 1-3，"强(3)"为非法强度值会被 HAL 忽略，是"调强度无感"的原因之一。
+     * UI 滑条 1-3（弱/标准/强）换算为框架 EFFECT_STRENGTH_LIGHT/MEDIUM/STRONG（0-2）。
      *
      * @return 生效的 effectStrength
      */
-    private fun getRemapStrength(): Long =
-        (getInt(vibratorPrefs, "vibrator_remap_strength", 2) - 1)
-            .coerceIn(0, 2).toLong()
+    private fun getRemapStrength(): Long = (remapStrengthLevel - 1).coerceIn(0, 2).toLong()
 
+    /** 时长区间 → 效果 ID；映射表由 [refreshPrefsCache] 批量刷新，热路径不再逐次读远程配置 */
     private fun mapMillisRangeToID(millis: Long): Long {
-        // Default to VibrationEffect.CLICK；脏配置（非数字）时回落到内置默认值
-        fun pref(key: String, def: String): Long =
-            getString(vibratorPrefs, key, def)?.toLongOrNull() ?: def.toLong()
-
+        val table = rangeEffectIds
         return when (millis) {
-            in 1..10 -> pref("map_range_1_10", "5")
-            in 11..20 -> pref("map_range_11_20", "7")
-            in 21..40 -> pref("map_range_21_40", "8")
-            in 41..70 -> pref("map_range_41_70", "3")
-            in 71..500 -> pref("map_range_71_500", "1")
+            in 1..10 -> table[0]
+            in 11..20 -> table[1]
+            in 21..40 -> table[2]
+            in 41..70 -> table[3]
+            in 71..500 -> table[4]
             else -> VibrationEffect.EFFECT_CLICK.toLong()
         }
     }
+
+    /** 按 TTL 批量刷新振动开关/强度/时长映射，避免每次振动做多次跨进程配置读取 */
+    private fun refreshPrefsCache() {
+        val now = SystemClock.uptimeMillis()
+        if (now - prefsCachedAt < PREFS_CACHE_TTL_MS) return
+        prefsCachedAt = now
+        remapEnabled = getBoolean(vibratorPrefs, "enable_vibrator_remap", false)
+        effectRemapEnabled = getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)
+        remapStrengthLevel = getInt(vibratorPrefs, "vibrator_remap_strength", 2)
+        rangeEffectIds = longArrayOf(
+            rangePref("map_range_1_10", "5"),
+            rangePref("map_range_11_20", "7"),
+            rangePref("map_range_21_40", "8"),
+            rangePref("map_range_41_70", "3"),
+            rangePref("map_range_71_500", "1"),
+        )
+    }
+
+    /** 读区间映射配置；脏配置（非数字）时回落到内置默认值 */
+    private fun rangePref(key: String, def: String): Long =
+        getString(vibratorPrefs, key, def)?.toLongOrNull() ?: def.toLong()
 
     /**
      * 从 VibratorStep 实例中取出 PrebakedSegment，字段名做防御性探测
@@ -334,7 +387,14 @@ object VibratorMapHooker {
     @Volatile
     private var mEffectMapSource: Set<String>? = null
 
+    /** 映射表解析时间，按 TTL 节流，避免每次振动都读一次远程配置 */
+    @Volatile
+    private var effectMapCachedAt = 0L
+
     private fun initEffectMap() {
+        val now = SystemClock.uptimeMillis()
+        if (now - effectMapCachedAt < PREFS_CACHE_TTL_MS) return
+        effectMapCachedAt = now
         val set = getStringSet(vibratorEffectPrefs, "chen_vibrator_effect_map_list")
         if (set == mEffectMapSource) return
         mEffectMapSource = set

@@ -6,6 +6,7 @@ import android.util.Log
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 import moe.chenxy.miuiextra.xposed.intercept
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * 捕获 HyperOS4 SystemUI 插件(miui.systemui.plugin)的 ClassLoader，并在其中安装插件侧 Hook。
@@ -36,8 +37,8 @@ object SystemUIPluginHook {
     /** MIUI 插件 ClassLoader 静态注册表 */
     private const val INJECTOR_CLASS = "com.miui.systemui.plugin.PluginInstanceInjector"
 
-    @Volatile
-    private var installed = false
+    /** 安装守卫：createClassLoader 拦截（插件线程）与 sClassLoaders 轮询（主线程）可能并发进入 */
+    private val installed = AtomicBoolean(false)
 
     fun onHook() {
         Log.w(TAG, "[PluginHook] onHook start")
@@ -63,9 +64,9 @@ object SystemUIPluginHook {
         val poll = object : Runnable {
             private var attempts = 0
             override fun run() {
-                if (installed) return
+                if (installed.get()) return
                 captureFromInjector()
-                if (installed) return
+                if (installed.get()) return
                 attempts++
                 // 兜底仅覆盖启动时序：40s 内未捕获即放弃，避免常驻轮询
                 if (attempts >= 20) return
@@ -83,9 +84,10 @@ object SystemUIPluginHook {
      * 运行中切换」三类场景行为完全一致。
      */
     private fun installPluginHooker(loader: ClassLoader) {
-        if (installed) return
+        if (installed.get()) return
         if (!canLoadProbe(loader)) return
-        installed = true
+        // 先验证探针再 CAS：探针失败不占用安装名额，避免并发路径被误拦
+        if (!installed.compareAndSet(false, true)) return
         Log.w(TAG, "[PluginHook] plugin loader captured: $loader")
         ChenVolumePanelAnimator.classLoader = loader
         ChenVolumePanelAnimator.onHook()
@@ -106,7 +108,7 @@ object SystemUIPluginHook {
             for (value in map.values) {
                 val loader = value as? ClassLoader ?: continue
                 installPluginHooker(loader)
-                if (installed) return
+                if (installed.get()) return
             }
         }.onFailure { Log.w(TAG, "[PluginHook] read sClassLoaders failed", it) }
     }

@@ -75,7 +75,8 @@ object SystemGestureRelayHooker {
     @Volatile
     private var activeDownTime = -1L
 
-    /** 广播接收器只注册一次 */
+    /** 广播接收器只注册一次；注册失败时不置位，留待下次构造回调重试 */
+    @Volatile
     private var receiverRegistered = false
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag") // API 33 以下分支无 flag 要求
@@ -92,7 +93,6 @@ object SystemGestureRelayHooker {
         constructor.intercept { chain ->
             val result = chain.proceed()
             if (receiverRegistered) return@intercept result
-            receiverRegistered = true
             try {
                 val context = chain.args[0] as Context
                 gestureAreaHeightPx = GESTURE_AREA_HEIGHT_DP * context.resources.displayMetrics.density
@@ -117,6 +117,7 @@ object SystemGestureRelayHooker {
                 } else {
                     context.registerReceiver(receiver, filter)
                 }
+                receiverRegistered = true
                 Log.w(TAG, "[GestureRelay] receiver registered in system_server")
             } catch (t: Throwable) {
                 Log.w(TAG, "[GestureRelay] register receiver failed: $t")

@@ -215,22 +215,22 @@ object ChenVolumePanelAnimator {
             }
             return
         }
-        liveSyncRegistered = true
         // 注册前补读一次远程配置，覆盖「开机后到首次调音量之间改过设置」的情况
         loadPrefs()
-        registerLiveSync(ctx.applicationContext ?: ctx)
+        // 注册失败时不置位，下次回调会重试；避免一次失败导致运行时改配置永久不生效
+        if (!registerLiveSync(ctx.applicationContext ?: ctx)) return
+        liveSyncRegistered = true
         Log.w(TAG, "[VolumeAnim] live sync registered, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
     }
 
-    /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步） */
-    private fun registerLiveSync(appContext: Context) {
+    /** App 写入配置后广播全量键值，注入进程实时更新内存态（零延迟同步）；返回是否注册成功 */
+    private fun registerLiveSync(appContext: Context): Boolean =
         PrefsLiveSync.registerReceiver(appContext, PREFS_NAME) { map ->
             animOn = PrefsLiveSync.decodeBoolean(map[KEY_ENABLE], animOn)
             effectMode = PrefsLiveSync.decodeInt(map[KEY_EFFECT], effectMode)
             stepHapticOn = PrefsLiveSync.decodeBoolean(map[KEY_STEP_HAPTIC], stepHapticOn)
             Log.w(TAG, "[VolumeAnim] live sync, animOn=$animOn, effect=$effectMode, stepHaptic=$stepHapticOn")
         }
-    }
 
     private fun loadPrefs() {
         runCatching {
