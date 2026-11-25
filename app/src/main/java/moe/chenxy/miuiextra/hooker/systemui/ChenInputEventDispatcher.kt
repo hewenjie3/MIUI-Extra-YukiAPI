@@ -271,6 +271,7 @@ object ChenInputEventDispatcher {
     }
 }
 
+/** 输入事件订阅者：回调在 SystemUI 主线程同步分发，事件对象不可跨线程持有或延后使用。 */
 interface ChenInputEventListener {
     /**
      * @param inputEvent 触摸事件

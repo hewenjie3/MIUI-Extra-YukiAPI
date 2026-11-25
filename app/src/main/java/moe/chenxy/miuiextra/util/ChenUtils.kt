@@ -7,6 +7,12 @@ import android.os.VibratorManager
 import android.util.Log
 import java.util.concurrent.TimeUnit
 
+/**
+ * 通用工具集合：预置震动、root shell 执行、隐藏方法签名探测与系统版本判断。
+ *
+ * @author Art_Chen
+ * @since 2024-06-22
+ */
 class ChenUtils {
     companion object {
         private const val TAG = "Art_Chen"

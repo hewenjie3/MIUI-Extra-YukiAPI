@@ -25,8 +25,7 @@ import java.util.concurrent.atomic.AtomicBoolean
  * 全局重排，从根源消除占位抖动。
  *
  * 规则（沉浸开关开启时）：桌面与白名单保留系统占位，其余 activity 窗口沉浸为 0。
- * 配置启动时读取远程 prefs 一次，之后由 [PrefsLiveSync] 广播携带的全量键值实时刷新
- * （广播先于远程 prefs 镜像到达，因此即时值以广播 payload 为准）。
+ * 配置读取口径见 [PrefsLiveSync]（广播快照优先，远程 prefs 兜底）。
  *
  * @author Art_Chen
  * @since 2026-11-12

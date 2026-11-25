@@ -3,6 +3,12 @@ package moe.chenxy.miuiextra.hooker.systemui
 import android.util.Log
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 
+/**
+ * SystemUI 进程内各子 Hooker 的统一安装入口，按配置决定装载哪些模块。
+ *
+ * @author Art_Chen
+ * @since 2024-06-22
+ */
 object SystemUIMainHooker {
     fun onHook() {
         // 音量条动效：音量面板位于 SystemUI 插件(miui.systemui.plugin)内，需经插件 ClassLoader 加载

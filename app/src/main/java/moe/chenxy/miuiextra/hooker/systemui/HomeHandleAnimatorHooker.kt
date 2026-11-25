@@ -42,9 +42,17 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 import java.lang.reflect.Field
 
-
+/**
+ * 底部小白条（NavigationHandle）Hooker：跟手位移、三态缩放/透明度、液态玻璃参数下发、
+ * 沉浸态隐藏，以及接收 system_server 中继的输入事件。
+ *
+ * 运行在 `com.android.systemui` 主线程；反射目标随 HyperOS 版本变化，取不到时静默降级。
+ *
+ * @author Art_Chen
+ * @since 2024-06-22
+ */
 object HomeHandleAnimatorHooker {
-    /** libxposed 远程配置只读视图，框架实时同步 App 侧写入 */
+    /** 远程配置只读视图：由框架异步镜像 App 侧写入，非即时值来源 */
     private class Prefs(private val group: String) {
         fun getBoolean(key: String, def: Boolean): Boolean =
             XposedRuntime.prefBoolean(group, key, def)
@@ -762,7 +770,7 @@ object HomeHandleAnimatorHooker {
         }
 
         fun updateSettings() {
-            // 远程配置由框架实时同步，每次调用都读取最新值
+            // 取值统一走 prefInt/prefBoolean：广播快照优先，远程 prefs 兜底
             normalSettings = getSetting(EventType.NORMAL)
             pressedSettings = getSetting(EventType.PRESSED)
             onHomeSettings = getSetting(EventType.HOME)

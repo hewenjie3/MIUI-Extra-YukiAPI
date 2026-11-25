@@ -11,14 +11,16 @@ import android.os.Looper
 import android.util.Log
 
 /**
- * 配置实时同步通道（App 侧发送端）。
+ * 配置实时同步通道（App 侧发送端）：写入本地 SharedPreferences 后广播该文件的全量键值。
  *
- * 背景：LSPosed daemon 对 XSharedPreferences 的读取存在缓存且失效存在延迟，
- * 无法满足"开关切换后立即生效"的需求；而 hook 安装时的首次读取始终可靠。
+ * 同步链路：hook 安装时读一次远程 prefs 作为初始值；此后运行时取值优先使用本通道广播
+ * 携带的全量快照，远程 prefs（[RemotePrefsSync] 异步镜像）只作兜底——镜像存在到达延迟，
+ * 不能作为即时值来源。
  *
- * 架构：注入进程在 hook 安装时读取一次配置作为初始值；之后 App 侧每次写入
- * 完成即广播该配置文件的全量键值，注入进程的运行时接收器实时更新内存态。
  * 广播要求发送方持有签名级权限 [PREFS_SYNC_PERMISSION]，防止第三方伪造。
+ *
+ * @author Art_Chen
+ * @since 2026-11-04
  */
 object PrefsLiveSync {
 

@@ -9,6 +9,13 @@ import moe.chenxy.miuiextra.xposed.intercept
 import java.lang.reflect.Constructor
 import java.util.concurrent.ConcurrentHashMap
 
+/**
+ * system_server 侧震动映射 Hooker：按设置页配置把 App 请求的预置效果 ID 重映射为
+ * 目标 ID，并可改写震动强度；映射表整体替换热更新，未命中时保持系统原行为。
+ *
+ * @author Art_Chen
+ * @since 2024-06-22
+ */
 object VibratorMapHooker {
     private val vibratorPrefs
         get() = XposedRuntime.remotePreferences("chen_vibrator_settings")

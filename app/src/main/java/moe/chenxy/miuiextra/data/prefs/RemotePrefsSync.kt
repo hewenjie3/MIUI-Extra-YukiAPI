@@ -8,10 +8,11 @@ import io.github.libxposed.service.XposedServiceHelper
 import java.util.concurrent.Executors
 
 /**
- * 把模块 App 的配置实时镜像到 libxposed 框架的远程 SharedPreferences。
+ * 把模块 App 的配置异步镜像到 libxposed 框架的远程 SharedPreferences。
  *
- * libxposed API 102 下，被注入进程无法直接读取模块私有目录，
- * 必须由框架中转；hook 侧通过 `XposedInterface.getRemotePreferences(group)` 读取。
+ * libxposed API 102 下，被注入进程无法直接读取模块私有目录，必须由框架中转；
+ * hook 侧通过 `XposedInterface.getRemotePreferences(group)` 读取。commit 在单线程
+ * worker 上串行执行，镜像可能晚于 [PrefsLiveSync] 广播到达，仅作兜底值使用。
  *
  * @author Art_Chen
  * @since 2026-11-04

@@ -97,8 +97,8 @@ object PermissionCountdownRemover {
     /**
      * 读取设置页开关，默认开启。
      *
-     * libxposed 远程配置由框架实时同步，每次读取均为最新值，无需像旧的
-     * XSharedPreferences 那样重新解析文件。
+     * 远程 prefs 由框架异步镜像，存在到达延迟；该开关仅在拦截计时器启动时取值一次，
+     * 不承担"改完立即生效"的职责。
      */
     private fun isEnabled(): Boolean = runCatching {
         XposedRuntime.prefBoolean("chen_main_settings", PREF_SKIP_COUNTDOWN, true)
