@@ -69,14 +69,5 @@
             </intent-filter>
         </activity-alias>
 
-        <!-- 解锁后自动重启 SystemUI：修复 Direct Boot 阶段进程未被注入导致的开机失效 -->
-        <receiver
-            android:name=".receiver.SystemUIAutoRestartReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.USER_UNLOCKED" />
-            </intent-filter>
-        </receiver>
-
     </application>
 </manifest>
