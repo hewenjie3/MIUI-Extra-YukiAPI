@@ -195,7 +195,14 @@ object ThemeManagerEnhanceHooker {
                 val name = method.name.lowercase()
                 PRICE_METHOD_KEYWORDS.any { name.contains(it) }
             }
-            byName.ifEmpty { bySignature }.forEach { method ->
+            val targets = byName.ifEmpty { bySignature }
+            // 打印实际命中，便于装机核对按名收窄后是否仍有遗漏
+            Log.w(
+                TAG,
+                "[ThemeCompat] $className hooked: " +
+                    targets.joinToString { "${it.name}/${it.parameterCount}" }
+            )
+            targets.forEach { method ->
                 method.isAccessible = true
                 method.intercept { chain -> chain.proceed(Array<Any?>(paramCount) { 0 }) }
             }

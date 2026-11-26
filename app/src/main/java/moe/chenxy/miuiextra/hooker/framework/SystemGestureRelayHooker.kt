@@ -221,6 +221,12 @@ object SystemGestureRelayHooker {
 
     /** 保存 relay binder 并回执确认链路已建立 */
     private fun attachRelayBinder(binder: IBinder) {
+        // SystemUI 未收到回执前会重发注册：同一链路只补发确认，
+        // 不重置 relayBinder / activeDownTime，避免打断进行中的跟手会话
+        if (relayBinder === binder) {
+            sendRelayConfirm(binder)
+            return
+        }
         detachRelayBinder()
         relayBinder = binder
         deathRecipient = IBinder.DeathRecipient {
@@ -230,13 +236,17 @@ object SystemGestureRelayHooker {
         }
         val recipient = deathRecipient!!
         runCatching { binder.linkToDeath(recipient, 0) }
-        // 回执：通知 SystemUI 端 relay 链路可用
+        sendRelayConfirm(binder)
+        Log.w(TAG, "[GestureRelay] relay binder attached, link confirmed")
+    }
+
+    /** 回执：通知 SystemUI 端 relay 链路可用（接收端幂等，重发注册时可重复发送） */
+    private fun sendRelayConfirm(binder: IBinder) {
         runCatching {
             val data = Parcel.obtain()
             binder.transact(CODE_CONFIRM, data, null, IBinder.FLAG_ONEWAY)
             data.recycle()
         }
-        Log.w(TAG, "[GestureRelay] relay binder attached, link confirmed")
     }
 
     private fun detachRelayBinder() {

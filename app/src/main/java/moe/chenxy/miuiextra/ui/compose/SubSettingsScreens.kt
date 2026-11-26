@@ -52,6 +52,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import moe.chenxy.miuiextra.util.ChenUtils
 import moe.chenxy.miuiextra.data.prefs.DefaultSettings
 import moe.chenxy.miuiextra.data.prefs.GlassSettings
@@ -539,11 +542,22 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
             PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
         }
     }
-    DisposableEffect(Unit) {
+    fun flushPending() {
+        if (pendingValues.isEmpty()) return
+        syncHandler.removeCallbacks(syncRunnable)
+        syncRunnable.run()
+    }
+    // 切后台与退出页面都立即 flush：避免被系统回收时丢最后一次编辑，
+    // 也避免返回瞬间 ON_RESUME 回读到尚未落盘的旧值
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE) flushPending()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
-            // 退出前立即 flush：否则 300ms 内返回会让本次改动既不落盘也不广播
-            syncHandler.removeCallbacks(syncRunnable)
-            syncRunnable.run()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            flushPending()
         }
     }
     fun put(key: String, value: Any) {
