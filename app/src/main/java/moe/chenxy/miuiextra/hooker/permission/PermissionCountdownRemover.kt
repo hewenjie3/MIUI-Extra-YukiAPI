@@ -3,6 +3,7 @@ package moe.chenxy.miuiextra.hooker.permission
 import android.annotation.SuppressLint
 import android.os.CountDownTimer
 import android.os.Handler
+import android.os.Process
 import android.util.Log
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
@@ -48,7 +49,12 @@ object PermissionCountdownRemover {
      */
     private fun hookInterceptFragment() {
         runCatching {
-            val fragmentClass = Reflect.loadClassOrNull(INTERCEPT_FRAGMENT) ?: return
+            val fragmentClass = Reflect.loadClassOrNull(INTERCEPT_FRAGMENT)
+            if (fragmentClass == null) {
+                // 该弹窗类只存在于部分进程（如 permcenter），取不到时必须留痕，否则无从排查读秒未去掉
+                Log.w(TAG, "skip InterceptBaseFragment: class not found (pid=${Process.myPid()})")
+                return
+            }
             val f0 = Reflect.findMethod(fragmentClass, "f0", paramCount = 0)
             f0.intercept { chain ->
                 val result = chain.proceed()

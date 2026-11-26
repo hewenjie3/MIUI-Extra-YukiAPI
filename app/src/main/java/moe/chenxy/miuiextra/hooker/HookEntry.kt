@@ -21,12 +21,23 @@ class HookEntry : XposedModule() {
 
     private val loadedPackages = HashSet<String>(8)
 
+    /**
+     * 当前进程所属包名（取自 [ModuleLoadedParam.processName]，去子进程后缀）。
+     *
+     * `onPackageReady` 的 packageName 是本进程「加载了哪个包」，不等于本进程身份：
+     * 实测 SystemUI 打开设置页时会收到 `package ready: com.android.settings`，
+     * 若不做归属校验就会把 settings 的 Hook 装进 SystemUI。
+     */
+    @Volatile
+    private var processPackage: String? = null
+
     private companion object {
         const val TAG = "Art_Chen"
     }
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         XposedRuntime.attach(this)
+        processPackage = param.processName.substringBefore(':')
         Log.i(TAG, "[HookEntry] loaded, process=${param.processName}, systemServer=${param.isSystemServer}")
     }
 
@@ -41,6 +52,9 @@ class HookEntry : XposedModule() {
         XposedRuntime.attach(this, param.classLoader)
         val packageName = param.packageName
         Log.i(TAG, "[HookEntry] package ready: $packageName")
+        // 只处理本进程所属包：其它包的 ready 回调仅用于设置 ClassLoader
+        val ownPackage = processPackage
+        if (ownPackage != null && packageName != ownPackage) return
         if (!loadedPackages.add(packageName)) return
         runCatching { dispatch(packageName) }
             .onFailure { XposedRuntime.log("[HookEntry] $packageName hook failed", it) }

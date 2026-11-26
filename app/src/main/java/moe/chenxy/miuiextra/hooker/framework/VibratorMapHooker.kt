@@ -136,11 +136,15 @@ object VibratorMapHooker {
 
             if (remapThis) {
                 val id = mapMillisRangeToID(millis)
-                if (id != -1L) {
-                    val instance = chain.thisObject ?: return@intercept chain.proceed()
+                val instance = chain.thisObject
+                if (id != -1L && instance != null &&
                     vibratorPerformEffect(instance, id, getRemapStrength(), vibrationId, stepId)
+                ) {
                     return@intercept 0L
                 }
+                // 未执行重映射（无实例 / 被节流）：回退系统原震动。
+                // 必须先复位 remapInFlight，否则原震动的 setAmplitude 会被下面的 Hook 抑制
+                remapInFlight = false
             }
             chain.proceed()
         }
@@ -211,18 +215,21 @@ object VibratorMapHooker {
             // instance 的 vibrator 字段为 HalVibrator，运行时实现是 VintfHalVibrator$DefaultHalVibrator
             if (remapThis) {
                 val mappedId = mapMillisRangeToID(millis)
-                if (mappedId != -1L) {
-                    val instance = chain.thisObject ?: return@intercept chain.proceed()
+                val instance = chain.thisObject
+                if (mappedId != -1L && instance != null) {
                     val halVibrator = Reflect.getObjectField(instance, "vibrator")
                     if (halVibrator != null) {
                         val vibration = Reflect.callMethod(instance, "getVibration")
                         val vibrationId = Reflect.getLongField(vibration, "id")
                         // stepId 取 0，与旧路径 legacy 分支保持一致
                         val strength = getRemapStrength()
-                        vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
-                        return@intercept 0L
+                        if (vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)) {
+                            return@intercept 0L
+                        }
                     }
                 }
+                // 未执行重映射（无 HalVibrator / 被节流）：回退系统原震动
+                remapInFlight = false
             }
             chain.proceed()
         }
@@ -423,18 +430,24 @@ object VibratorMapHooker {
         mEffectMap = map
     }
 
+    /**
+     * 执行重映射震动。
+     *
+     * @return true 表示已执行；false 表示被节流或无法执行，调用方应回退系统原震动
+     *         （直接返回 0 会把本次震动整个吞掉，快速连续触感时会凭空丢震）
+     */
     private fun vibratorPerformEffect(
         thiz: Any,
         effectId: Long,
         effectStrength: Long,
         vibrationId: Long,
         stepId: Long
-    ) {
+    ): Boolean {
         val fastLimit = if (effectId > 5) 40 else 30
         // 用单调时钟：墙钟被校时/改时间会让差值变负，导致节流长时间失效
         val now = SystemClock.elapsedRealtime()
         if (now - mLastPerformEffect < fastLimit) {
-            return
+            return false
         }
         // 时间戳必须在各分支调用前更新：HyperOS4 走下方 on(...,PrebakedSegment) 提前返回，
         // 原实现只在 legacy 分支末尾赋值，导致该分支节流永不生效
@@ -454,13 +467,13 @@ object VibratorMapHooker {
             // 参数顺序：effectId, shouldFallback, effectStrength
             val segment = prebakedSegmentConstructor
                 ?.newInstance(effectId.toInt(), false, effectStrength.toInt())
-                ?: return
+                ?: return false
             Reflect.callMethodExact(
                 thiz, "on",
                 arrayOf<Class<*>?>(longType, longType, segmentCls),
                 vibrationId, stepId, segment
             )
-            return
+            return true
         }
 
         val nativeWrapper: Any = Reflect.getObjectField(thiz, "mNativeWrapper")!!
@@ -484,6 +497,7 @@ object VibratorMapHooker {
                 ), effectId, effectStrength, vibrationId
             )
         }
+        return true
     }
 
     private fun getBoolean(
