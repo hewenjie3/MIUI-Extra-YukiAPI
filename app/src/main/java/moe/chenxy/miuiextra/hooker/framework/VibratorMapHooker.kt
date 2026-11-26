@@ -219,19 +219,18 @@ object VibratorMapHooker {
                 val mappedId = mapMillisRangeToID(millis)
                 val instance = chain.thisObject
                 if (mappedId != -1L && instance != null) {
-                    val halVibrator = Reflect.getObjectField(instance, "vibrator")
-                    if (halVibrator != null) {
-                        // 反射读取/执行可能因运行时实现变化失败：失败按未重映射处理，
-                        // 若让异常逸出 intercept，remapInFlight 会残留 true 并抑制后续 setAmplitude
-                        val performed = runCatching {
-                            val vibration = Reflect.callMethod(instance, "getVibration")
-                            val vibrationId = Reflect.getLongField(vibration, "id")
-                            // stepId 取 0，与旧路径 legacy 分支保持一致
-                            val strength = getRemapStrength()
-                            vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
-                        }.getOrDefault(false)
-                        if (performed) return@intercept 0L
-                    }
+                    // 反射读取/执行可能因运行时实现变化失败：失败按未重映射处理，
+                    // 若让异常逸出 intercept，remapInFlight 会残留 true 并抑制后续 setAmplitude
+                    val performed = runCatching {
+                        val halVibrator =
+                            Reflect.getObjectField(instance, "vibrator") ?: return@runCatching false
+                        val vibration = Reflect.callMethod(instance, "getVibration")
+                        val vibrationId = Reflect.getLongField(vibration, "id")
+                        // stepId 取 0，与旧路径 legacy 分支保持一致
+                        val strength = getRemapStrength()
+                        vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
+                    }.getOrDefault(false)
+                    if (performed) return@intercept 0L
                 }
                 // 未执行重映射（无 HalVibrator / 被节流）：回退系统原震动
                 remapInFlight = false
@@ -335,16 +334,20 @@ object VibratorMapHooker {
         val now = SystemClock.uptimeMillis()
         if (now - prefsCachedAt < PREFS_CACHE_TTL_MS) return
         prefsCachedAt = now
-        remapEnabled = getBoolean(vibratorPrefs, "enable_vibrator_remap", false)
-        effectRemapEnabled = getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)
-        remapStrengthLevel = getInt(vibratorPrefs, "vibrator_remap_strength", 2)
-        rangeEffectIds = longArrayOf(
-            rangePref("map_range_1_10", "5"),
-            rangePref("map_range_11_20", "7"),
-            rangePref("map_range_21_40", "8"),
-            rangePref("map_range_41_70", "3"),
-            rangePref("map_range_71_500", "1"),
-        )
+        // 远程 prefs 读取失败（binder 异常）不得逸出振动热路径：调用方尚未来得及写
+        // remapInFlight，异常逸出会让标志停留在上一次的值，进而抑制后续 setAmplitude
+        runCatching {
+            remapEnabled = getBoolean(vibratorPrefs, "enable_vibrator_remap", false)
+            effectRemapEnabled = getBoolean(vibratorEffectPrefs, "enable_vibrator_effect_remap", false)
+            remapStrengthLevel = getInt(vibratorPrefs, "vibrator_remap_strength", 2)
+            rangeEffectIds = longArrayOf(
+                rangePref("map_range_1_10", "5"),
+                rangePref("map_range_11_20", "7"),
+                rangePref("map_range_21_40", "8"),
+                rangePref("map_range_41_70", "3"),
+                rangePref("map_range_71_500", "1"),
+            )
+        }.onFailure { Log.w("Art_Chen", "[Vibrator] refresh prefs failed", it) }
     }
 
     /** 读区间映射配置；脏配置（非数字）时回落到内置默认值 */
