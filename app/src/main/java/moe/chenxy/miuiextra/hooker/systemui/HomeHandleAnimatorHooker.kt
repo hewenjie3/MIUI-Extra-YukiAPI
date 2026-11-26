@@ -1538,7 +1538,12 @@ object HomeHandleAnimatorHooker {
                                 ) {
                                     alphaAnimator.cancel()
                                 }
+                                // 模块主动写 alpha 必须标记为内部写入：否则 NavigationHandle#setAlpha
+                                // hook 会把本次隐藏误判为「系统隐藏」，systemHandleHidden 卡住后
+                                // 退出全屏需要依赖纠偏任务才能恢复显示
+                                internalAlphaWrite = true
                                 mHomeHandle.alpha = 0f
+                                internalAlphaWrite = false
                                 Log.w("Art_Chen", "[HH] immersive on -> hide handle")
                             } else if (!systemHandleHidden) {
                                 Log.w("Art_Chen", "[HH] immersive off -> show handle")

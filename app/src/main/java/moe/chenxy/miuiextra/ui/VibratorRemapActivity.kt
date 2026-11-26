@@ -1,7 +1,5 @@
 package moe.chenxy.miuiextra.ui
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
@@ -13,14 +11,9 @@ import moe.chenxy.miuiextra.ui.compose.VibratorRemapScreen
  */
 class VibratorRemapActivity : AppCompatActivity() {
 
-    @SuppressLint("WorldReadableFiles")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        try {
-            getSharedPreferences("chen_vibrator_settings", Context.MODE_PRIVATE)
-        } catch (_: SecurityException) {
-        }
         setContent {
             VibratorRemapScreen(onBack = { finish() })
         }

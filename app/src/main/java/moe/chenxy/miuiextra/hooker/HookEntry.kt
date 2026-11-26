@@ -49,12 +49,17 @@ class HookEntry : XposedModule() {
     }
 
     override fun onPackageReady(param: XposedModuleInterface.PackageReadyParam) {
-        XposedRuntime.attach(this, param.classLoader)
         val packageName = param.packageName
-        Log.i(TAG, "[HookEntry] package ready: $packageName")
-        // 只处理本进程所属包：其它包的 ready 回调仅用于设置 ClassLoader
+        // ClassLoader 只接受本进程所属包：框架会把其它包的 ready 回调也派发进来
+        // （实测 SystemUI 收到 com.android.settings），若首个回调恰好是别的包，
+        // 会把 XposedRuntime.classLoader 钉死为错误 loader，系统类反射只能靠父委派侥幸命中
         val ownPackage = processPackage
-        if (ownPackage != null && packageName != ownPackage) return
+        if (ownPackage != null && packageName != ownPackage) {
+            Log.i(TAG, "[HookEntry] ignore foreign package ready: $packageName")
+            return
+        }
+        XposedRuntime.attach(this, param.classLoader)
+        Log.i(TAG, "[HookEntry] package ready: $packageName")
         if (!loadedPackages.add(packageName)) return
         runCatching { dispatch(packageName) }
             .onFailure { XposedRuntime.log("[HookEntry] $packageName hook failed", it) }

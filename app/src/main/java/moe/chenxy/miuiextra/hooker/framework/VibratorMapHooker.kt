@@ -138,7 +138,9 @@ object VibratorMapHooker {
                 val id = mapMillisRangeToID(millis)
                 val instance = chain.thisObject
                 if (id != -1L && instance != null &&
-                    vibratorPerformEffect(instance, id, getRemapStrength(), vibrationId, stepId)
+                    runCatching {
+                        vibratorPerformEffect(instance, id, getRemapStrength(), vibrationId, stepId)
+                    }.getOrDefault(false)
                 ) {
                     return@intercept 0L
                 }
@@ -219,13 +221,16 @@ object VibratorMapHooker {
                 if (mappedId != -1L && instance != null) {
                     val halVibrator = Reflect.getObjectField(instance, "vibrator")
                     if (halVibrator != null) {
-                        val vibration = Reflect.callMethod(instance, "getVibration")
-                        val vibrationId = Reflect.getLongField(vibration, "id")
-                        // stepId 取 0，与旧路径 legacy 分支保持一致
-                        val strength = getRemapStrength()
-                        if (vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)) {
-                            return@intercept 0L
-                        }
+                        // 反射读取/执行可能因运行时实现变化失败：失败按未重映射处理，
+                        // 若让异常逸出 intercept，remapInFlight 会残留 true 并抑制后续 setAmplitude
+                        val performed = runCatching {
+                            val vibration = Reflect.callMethod(instance, "getVibration")
+                            val vibrationId = Reflect.getLongField(vibration, "id")
+                            // stepId 取 0，与旧路径 legacy 分支保持一致
+                            val strength = getRemapStrength()
+                            vibratorPerformEffect(halVibrator, mappedId, strength, vibrationId, 0L)
+                        }.getOrDefault(false)
+                        if (performed) return@intercept 0L
                     }
                 }
                 // 未执行重映射（无 HalVibrator / 被节流）：回退系统原震动
@@ -476,7 +481,8 @@ object VibratorMapHooker {
             return true
         }
 
-        val nativeWrapper: Any = Reflect.getObjectField(thiz, "mNativeWrapper")!!
+        // 运行时实现没有 mNativeWrapper 时无法走旧通道，直接回退系统原震动
+        val nativeWrapper: Any = Reflect.getObjectField(thiz, "mNativeWrapper") ?: return false
 
         // HyperOS4(Android17) 的 NativeWrapper#perform 新增了 stepId 参数：
         // 新签名 perform(long, long, long, long)，旧签名 perform(long, long, long)，此处自适应
