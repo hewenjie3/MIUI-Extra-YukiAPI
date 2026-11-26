@@ -86,6 +86,9 @@ object RemotePrefsSync : XposedServiceHelper.OnServiceListener {
         if (this.service === service) this.service = null
     }
 
+    /** libxposed 服务是否已绑定：设置页据此展示模块连接状态 */
+    fun isServiceBound(): Boolean = service != null
+
     private fun pushAll() {
         val context = appContext ?: return
         GROUPS.forEach { group ->

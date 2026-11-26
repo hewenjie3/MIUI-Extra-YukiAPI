@@ -71,17 +71,13 @@ private fun Context.writePref(name: String, key: String, value: Any) {
  * 页面切换返回时（ON_RESUME）从 SharedPreferences 重新读取当前值，保证多页面显示一致。
  */
 @Composable
-internal fun prefsSyncedBoolean(
-    prefs: SharedPreferences,
-    key: String,
-    default: Boolean,
-): MutableState<Boolean> {
-    val state = remember { mutableStateOf(prefs.getBoolean(key, default)) }
+private fun <T> prefsSyncedValue(read: () -> T): MutableState<T> {
+    val state = remember { mutableStateOf(read()) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                state.value = prefs.getBoolean(key, default)
+                state.value = read()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -90,10 +86,26 @@ internal fun prefsSyncedBoolean(
     return state
 }
 
+@Composable
+internal fun prefsSyncedBoolean(
+    prefs: SharedPreferences,
+    key: String,
+    default: Boolean,
+): MutableState<Boolean> =
+    prefsSyncedValue { prefs.getBoolean(key, default) }
+
+@Composable
+internal fun prefsSyncedInt(
+    prefs: SharedPreferences,
+    key: String,
+    default: Int,
+): MutableState<Int> =
+    prefsSyncedValue { prefs.getInt(key, default) }
+
 /**
  * MIUI Extra 设置主界面（Compose 版）。
  *
- * @param isActivated 模块是否已在 LSPosed 中激活
+ * @param isActivated 是否已连接 libxposed 服务
  * @param onRestartSystemUi 重启 SystemUI 的回调（应用手势条/音量条设置）
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -109,9 +121,11 @@ fun MiuiExtraSettingsScreen(
 
     fun save(name: String, key: String, value: Any) = context.writePref(name, key, value)
 
-    var vibratorEnabled by rememberSaveable { mutableStateOf(vib.getBoolean("enable_vibrator_remap", false)) }
-    var vibratorStrength by rememberSaveable { mutableStateOf(vib.getInt("vibrator_remap_strength", 2)) }
-    var vibratorEffectEnabled by rememberSaveable { mutableStateOf(vibEffect.getBoolean("enable_vibrator_effect_remap", false)) }
+    // 震动三项在 VibratorRemapActivity / VibratorEffectRemapActivity 中也可修改，
+    // 必须按 ON_RESUME 回读，否则返回主页面后显示的仍是旧值
+    var vibratorEnabled by prefsSyncedBoolean(vib, "enable_vibrator_remap", false)
+    var vibratorStrength by prefsSyncedInt(vib, "vibrator_remap_strength", 2)
+    var vibratorEffectEnabled by prefsSyncedBoolean(vibEffect, "enable_vibrator_effect_remap", false)
 
     var homeHandleAnim by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_anim", false)) }
     var homeHandleTurbo by rememberSaveable { mutableStateOf(main.getBoolean("chen_home_handle_anim_turbo_mode", false)) }
@@ -133,7 +147,8 @@ fun MiuiExtraSettingsScreen(
                     Column {
                         Text("MIUI Extra", fontWeight = FontWeight.SemiBold)
                         Text(
-                            text = if (isActivated) "已激活 · HyperOS 增强" else "未激活：请在 LSPosed 中启用",
+                            text = if (isActivated) "libxposed 服务已连接 · HyperOS 增强"
+                            else "libxposed 服务未连接：请确认模块已启用",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isActivated) MaterialTheme.colorScheme.primary
                             else MaterialTheme.colorScheme.error,

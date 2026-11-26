@@ -23,6 +23,9 @@ object ThemeManagerEnhanceHooker {
 
     private const val TAG = "Art_Chen"
 
+    /** 价格语义方法名关键词：命中时只 hook 这些方法，避免按签名误伤无关方法 */
+    private val PRICE_METHOD_KEYWORDS = arrayOf("price", "discount", "cost", "money")
+
     fun onHook() {
         // 远程配置未下发时按出厂默认（开启）安装，避免重装后首次开机不生效
         val themeCompat =
@@ -32,8 +35,13 @@ object ThemeManagerEnhanceHooker {
         hookDrmService()
         hookOnlineResourceBought()
         hookLargeIconRightsFile()
-        hookDiscountPriceView()
-        hookLargeIconRecommendHolder()
+        // 价格 / 推荐位：价格语义方法名优先、签名兜底，避免误伤同签名的无关方法
+        hookPriceMethods(
+            "com.android.thememanager.basemodule.views.DiscountPriceView", 2
+        )
+        hookPriceMethods(
+            "com.android.thememanager.recommend.view.listview.viewholder.LargeIconDetailRecommendViewHolder", 1
+        )
         hookAdInfoResponse()
         hookMamlPaidWidget()
         hideAdViewHolders()
@@ -167,37 +175,31 @@ object ThemeManagerEnhanceHooker {
     }
 
     /**
-     * DiscountPriceView 中 (int,int) 签名的方法 → 将两个价格参数
-     *  全部置 0，隐藏划线价（WhatIsThis 同款语义）。
+     * 将类中「价格相关」整数参数方法的全部参数改写为 0（隐藏划线价 / 推荐位价格）。
+     *
+     * 纯按参数签名批量 hook 会误伤同签名的无关方法（如绑定位置 position），
+     * 因此优先匹配带价格语义的方法名；命名被混淆到无法识别时才退回签名匹配。
+     *
+     * @param className 目标类全名
+     * @param paramCount 目标方法参数个数（参数类型均为 int）
      */
-    private fun hookDiscountPriceView() {
+    private fun hookPriceMethods(className: String, paramCount: Int) {
         runCatching {
-            val clazz = Reflect.loadClass("com.android.thememanager.basemodule.views.DiscountPriceView")
-            clazz.declaredMethods.filter {
-                it.parameterCount == 2 && it.parameterTypes.all { t -> t == Int::class.javaPrimitiveType }
-            }.forEach { method ->
-                method.isAccessible = true
-                method.intercept { chain -> chain.proceed(arrayOf<Any?>(0, 0)) }
+            val clazz = Reflect.loadClass(className)
+            val bySignature = clazz.declaredMethods.filter { method ->
+                method.parameterCount == paramCount &&
+                    method.parameterTypes.all { it == Int::class.javaPrimitiveType }
             }
-        }.onFailure { Log.w(TAG, "[ThemeCompat] DiscountPriceView hook failed: $it") }
-    }
-
-    /**
-     * LargeIconDetailRecommendViewHolder 中 (int) 签名的方法 → 将参数置 0
-     *  （WhatIsThis 同款语义，去除推荐位价格显示）。
-     */
-    private fun hookLargeIconRecommendHolder() {
-        runCatching {
-            val clazz = Reflect.loadClass(
-                "com.android.thememanager.recommend.view.listview.viewholder.LargeIconDetailRecommendViewHolder"
-            )
-            clazz.declaredMethods.filter {
-                it.parameterCount == 1 && it.parameterTypes[0] == Int::class.javaPrimitiveType
-            }.forEach { method ->
-                method.isAccessible = true
-                method.intercept { chain -> chain.proceed(arrayOf<Any?>(0)) }
+            if (bySignature.isEmpty()) return
+            val byName = bySignature.filter { method ->
+                val name = method.name.lowercase()
+                PRICE_METHOD_KEYWORDS.any { name.contains(it) }
             }
-        }.onFailure { Log.w(TAG, "[ThemeCompat] LargeIconRecommendHolder hook failed: $it") }
+            byName.ifEmpty { bySignature }.forEach { method ->
+                method.isAccessible = true
+                method.intercept { chain -> chain.proceed(Array<Any?>(paramCount) { 0 }) }
+            }
+        }.onFailure { Log.w(TAG, "[ThemeCompat] hook price methods of $className failed: $it") }
     }
 
     /** AdInfoResponse#isAdValid → false，广告数据一律视为无效。 */

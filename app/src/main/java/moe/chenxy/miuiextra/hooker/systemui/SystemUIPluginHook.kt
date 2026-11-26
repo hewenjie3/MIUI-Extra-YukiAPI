@@ -89,8 +89,16 @@ object SystemUIPluginHook {
         // 先验证探针再 CAS：探针失败不占用安装名额，避免并发路径被误拦
         if (!installed.compareAndSet(false, true)) return
         Log.w(TAG, "[PluginHook] plugin loader captured: $loader")
-        ChenVolumePanelAnimator.classLoader = loader
-        ChenVolumePanelAnimator.onHook()
+        try {
+            ChenVolumePanelAnimator.classLoader = loader
+            ChenVolumePanelAnimator.onHook()
+        } catch (t: Throwable) {
+            // 安装失败必须回滚：否则兜底轮询会被 installed=true 提前终止，
+            // 本进程内音量动效将永久不可用且不再重试
+            ChenVolumePanelAnimator.classLoader = null
+            installed.set(false)
+            Log.w(TAG, "[PluginHook] install volume hooker failed, will retry", t)
+        }
     }
 
     /** 从 PluginInstanceInjector.sClassLoaders 静态表中找出插件 ClassLoader */

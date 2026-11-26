@@ -86,6 +86,12 @@ object DefaultSettings {
     private val VIBRATOR_DEFAULTS: Map<String, Any> = linkedMapOf(
         "enable_vibrator_remap" to true,
         "vibrator_remap_strength" to 3,
+        // 时长区间 → 预置效果 ID：设置页与 Hook 必须同源，否则未改动时页面展示与生效值不一致
+        "map_range_1_10" to "5",
+        "map_range_11_20" to "7",
+        "map_range_21_40" to "8",
+        "map_range_41_70" to "3",
+        "map_range_71_500" to "1",
     )
 
     private val VIBRATOR_EFFECT_DEFAULTS: Map<String, Any> = linkedMapOf(

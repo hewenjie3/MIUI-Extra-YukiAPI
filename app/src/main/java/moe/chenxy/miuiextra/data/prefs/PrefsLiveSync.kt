@@ -106,6 +106,7 @@ object PrefsLiveSync {
         is Int -> "i:$v"
         is Long -> "l:$v"
         is Float -> "f:$v"
+        is Set<*> -> "set:" + v.filterIsInstance<String>().joinToString(",")
         else -> "s:$v"
     }
 

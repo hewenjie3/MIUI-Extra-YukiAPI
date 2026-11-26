@@ -42,22 +42,41 @@ class ChenUtils {
          * @return 命令执行成功（退出码 0）返回 true；su 不可用或执行失败返回 false
          */
         fun execShell(command: String): Boolean {
+            var process: Process? = null
+            var outputReader: Thread? = null
+            val output = StringBuilder(64)
             return try {
-                val p = Runtime.getRuntime().exec(arrayOf("su", "-c", command))
-                val finished = p.waitFor(5, TimeUnit.SECONDS)
-                if (!finished) {
-                    p.destroy()
+                val p = ProcessBuilder("su", "-c", command)
+                    .redirectErrorStream(true)
+                    .start()
+                process = p
+                // 必须持续读空输出：su 的输出占满管道会让子进程阻塞，导致超时被误判为失败
+                outputReader = Thread({
+                    runCatching {
+                        p.inputStream.bufferedReader().forEachLine { line ->
+                            if (output.length < 2048) output.append(line).append('\n')
+                        }
+                    }
+                }, "miuiextra-execShell").apply {
+                    isDaemon = true
+                    start()
+                }
+                if (!p.waitFor(5, TimeUnit.SECONDS)) {
                     Log.e(TAG, "execShell timeout, cmd=$command")
                     return false
                 }
                 val exitCode = p.exitValue()
                 if (exitCode != 0) {
-                    Log.e(TAG, "execShell failed, exit=$exitCode, cmd=$command")
+                    Log.e(TAG, "execShell failed, exit=$exitCode, cmd=$command, output=${output.toString().trim()}")
                 }
                 exitCode == 0
             } catch (t: Throwable) {
                 Log.e(TAG, "execShell error, cmd=$command", t)
                 false
+            } finally {
+                // 成功路径同样需要回收子进程与其管道，避免 fd 泄漏
+                process?.destroy()
+                runCatching { outputReader?.join(200) }
             }
         }
 

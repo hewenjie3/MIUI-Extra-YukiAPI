@@ -99,8 +99,15 @@ object SystemGestureRelayHooker {
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(ctx: Context?, intent: Intent?) {
                         if (intent?.action != ACTION_REGISTER) return
-                        // 校验发送方必须是 SystemUI，防止第三方伪造 binder
-                        val callingUid = Binder.getCallingUid()
+                        // 校验发送方必须是 SystemUI，防止第三方伪造 binder。
+                        // onReceive 运行在主线程，Binder 调用身份此时已丢失（getCallingUid 只会
+                        // 返回本进程 uid），因此 API 34+ 改用 getSentFromUid 取真实发送方
+                        // （SystemUI 侧发送时已开启 shareIdentity）；低版本沿用原判定。
+                        val callingUid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            runCatching { sentFromUid }.getOrDefault(Binder.getCallingUid())
+                        } else {
+                            Binder.getCallingUid()
+                        }
                         val pkgs = ctx?.packageManager?.getPackagesForUid(callingUid)
                         if (pkgs?.contains("com.android.systemui") != true) {
                             Log.w(TAG, "[GestureRelay] register denied for uid $callingUid")
@@ -159,9 +166,9 @@ object SystemGestureRelayHooker {
                 if (event.downTime != activeDownTime) return@intercept result
                 relayEvent(binder, event)
             } catch (t: Throwable) {
-                // 接收端死亡或链路异常，停止转发等待重新注册
-                Log.w(TAG, "[GestureRelay] relay failed, detach: $t")
-                detachRelayBinder()
+                // 不主动解绑：SystemUI 真正死亡时 linkToDeath 会清理 binder；
+                // 瞬时异常就解绑会让 SystemUI 侧 relayConfirmed 永久为 true 却再也收不到事件
+                Log.w(TAG, "[GestureRelay] relay failed: $t")
             }
             result
         }

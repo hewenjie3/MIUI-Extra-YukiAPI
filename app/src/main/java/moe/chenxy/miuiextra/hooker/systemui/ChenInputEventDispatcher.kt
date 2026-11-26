@@ -1,8 +1,10 @@
 package moe.chenxy.miuiextra.hooker.systemui
 
+import android.app.BroadcastOptions
 import android.content.Context
 import android.content.Intent
 import android.os.Binder
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
@@ -49,6 +51,10 @@ object ChenInputEventDispatcher {
     @Volatile
     private var relayConfirmed = false
 
+    /** relay Binder 强引用：本地 Binder 被回收会销毁 binder 节点，system_server 侧转发将全部失效 */
+    @Volatile
+    private var relayBinder: Binder? = null
+
     /** 主线程 Handler：relay binder 线程收到的事件先切到主线程再分发 */
     private val mainHandler = Handler(Looper.getMainLooper())
 
@@ -60,6 +66,10 @@ object ChenInputEventDispatcher {
 
     /** 与 system_server 侧 SystemGestureRelayHooker 约定的广播 action 与 transact code */
     private const val ACTION_RELAY_REGISTER = "chen.action.gesture.relay.register"
+
+    /** 注册广播重发次数与间隔：链路确认前持续重试，覆盖接收器未就绪 / 中继中断 */
+    private const val RELAY_REGISTER_ATTEMPTS = 10
+    private const val RELAY_REGISTER_INTERVAL_MS = 2000L
 
     private const val CODE_RELAY_EVENT = 1
     private const val CODE_CONFIRM = 2
@@ -76,6 +86,8 @@ object ChenInputEventDispatcher {
     fun init(context: Context, appClassLoader: ClassLoader) {
         if (inited) return
         appContext = context.applicationContext
+        // 上次初始化失败可能已创建输入通道：重试前先释放，避免 InputChannel 累积
+        releaseInputChannel()
         try {
             if (isAboveU) {
                 val inputEventListenerCls =
@@ -140,6 +152,16 @@ object ChenInputEventDispatcher {
         }
     }
 
+    /** 释放上次初始化失败留下的输入通道：重试时避免重复创建 InputChannel */
+    private fun releaseInputChannel() {
+        mInputEventReceiver?.let { receiver ->
+            runCatching { receiver.javaClass.getMethod("dispose").invoke(receiver) }
+                .onFailure { Log.w(TAG, "[ChenInputEventDispatcher] dispose stale receiver failed: $it") }
+        }
+        mInputEventReceiver = null
+        mInputMonitor = null
+    }
+
     /**
      * 反射创建 InputEventReceiver。
      *
@@ -193,37 +215,64 @@ object ChenInputEventDispatcher {
      * code=2 为链路确认回执。
      */
     private fun publishRelayBinder() {
-        try {
-            val relayBinder = object : Binder() {
-                override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-                    if (code == CODE_CONFIRM) {
-                        if (!relayConfirmed) {
-                            relayConfirmed = true
-                        }
-                        return true
-                    }
-                    if (code == CODE_RELAY_EVENT) {
-                        val ev = runCatching {
-                            @Suppress("DEPRECATION")
-                            data.readParcelable<MotionEvent>(MotionEvent::class.java.classLoader)
-                        }.getOrNull() ?: return true
-                        mainHandler.post {
-                            dispatchDedup(ev, true)
-                            ev.recycle()
-                        }
-                        return true
-                    }
-                    return super.onTransact(code, data, reply, flags)
+        // 单例持有：进程内只创建一个 relay Binder，避免重发注册时产生多个 binder 节点
+        val binder = relayBinder ?: object : Binder() {
+            override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+                if (code == CODE_CONFIRM) {
+                    relayConfirmed = true
+                    return true
                 }
+                if (code == CODE_RELAY_EVENT) {
+                    val ev = runCatching {
+                        @Suppress("DEPRECATION")
+                        data.readParcelable<MotionEvent>(MotionEvent::class.java.classLoader)
+                    }.getOrNull() ?: return true
+                    mainHandler.post {
+                        dispatchDedup(ev, true)
+                        ev.recycle()
+                    }
+                    return true
+                }
+                return super.onTransact(code, data, reply, flags)
             }
+        }.also { relayBinder = it }
+
+        sendRelayRegister(binder)
+        scheduleRelayRegisterRetry(binder, RELAY_REGISTER_ATTEMPTS - 1)
+    }
+
+    /**
+     * 广播 relay Binder 给 system_server。
+     *
+     * API 34+ 随广播附带发送方身份（[BroadcastOptions.setShareIdentityEnabled]），
+     * 接收端才能用 `BroadcastReceiver.getSentFromUid()` 校验来源为 SystemUI。
+     */
+    private fun sendRelayRegister(binder: Binder) {
+        val context = appContext ?: return
+        runCatching {
             val intent = Intent(ACTION_RELAY_REGISTER)
-            val extras = android.os.Bundle()
-            extras.putBinder("relay", relayBinder)
-            intent.putExtras(extras)
-            appContext?.sendBroadcast(intent)
-        } catch (t: Throwable) {
-            Log.e(TAG, "[ChenInputEventDispatcher] publish relay binder failed: $t")
+            intent.putExtras(android.os.Bundle().apply { putBinder("relay", binder) })
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                context.sendBroadcast(
+                    intent, null,
+                    BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle()
+                )
+            } else {
+                context.sendBroadcast(intent)
+            }
+        }.onFailure {
+            Log.e(TAG, "[ChenInputEventDispatcher] publish relay binder failed: $it")
         }
+    }
+
+    /** 链路未确认时按固定间隔重发注册广播，确认后立即停止 */
+    private fun scheduleRelayRegisterRetry(binder: Binder, remain: Int) {
+        if (remain <= 0) return
+        mainHandler.postDelayed({
+            if (relayConfirmed) return@postDelayed
+            sendRelayRegister(binder)
+            scheduleRelayRegisterRetry(binder, remain - 1)
+        }, RELAY_REGISTER_INTERVAL_MS)
     }
 
     /**

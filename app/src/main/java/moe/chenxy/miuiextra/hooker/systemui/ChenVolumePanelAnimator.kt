@@ -101,9 +101,13 @@ object ChenVolumePanelAnimator {
 
         // 正常加减的方向由级别变化推导：performKeyAnimFromVolumeChange 的参数是「是否到达最大/最小」，
         // 正常步进时两者都为 false，无法判向；控制器仅在 levelChanged 时回调 onStateChanged。
-        val controller = Reflect.loadClass(
+        val controller = Reflect.loadClassOrNull(
             "com.android.systemui.miui.volume.VolumePanelViewController", classLoader
         )
+        if (controller == null) {
+            Log.w(TAG, "[VolumeAnim] VolumePanelViewController not found, skip")
+            return
+        }
         runCatching {
             val method = Reflect.findMethod(controller, "onStateChangedH", paramCount = 1)
             method.intercept { chain ->

@@ -38,7 +38,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.channels.Channel
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +47,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import moe.chenxy.miuiextra.data.prefs.PrefsLiveSync
 
@@ -94,13 +92,6 @@ private fun loadLaunchableApps(context: Context): List<AppEntry> {
 fun LiftAppPickerScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS_MAIN, Context.MODE_PRIVATE) }
-    // 串行落盘队列：连续勾选时保证写入/广播顺序与点击顺序一致
-    val saveQueue = remember { Channel<Set<String>>(Channel.UNLIMITED) }
-    LaunchedEffect(Unit) {
-        for (selection in saveQueue) {
-            withContext(Dispatchers.IO) { saveSelected(context, selection) }
-        }
-    }
     // 图标缓存：容量覆盖全部应用，避免回滚时重复解码
     val iconCache = remember { LruCache<String, Bitmap>(512) }
     var iconVersion by remember { mutableIntStateOf(0) }
@@ -141,8 +132,9 @@ fun LiftAppPickerScreen(onBack: () -> Unit) {
     fun toggle(pkg: String) {
         val next = if (pkg in selected) selected - pkg else selected + pkg
         selected = next
-        // 落盘与广播放在 IO，避免 checkbox 点击时主线程同步写文件卡顿
-        saveQueue.trySend(next)
+        // 直接在当前线程落盘（SharedPreferences.apply + 广播）：勾选即完成，
+        // 不依赖页面协程，避免勾选后立刻返回时队列中的写入被取消丢失
+        saveSelected(context, next)
     }
 
     // 过滤保持进入页面时的顺序（已勾选置顶一次），勾选状态不影响条目位置

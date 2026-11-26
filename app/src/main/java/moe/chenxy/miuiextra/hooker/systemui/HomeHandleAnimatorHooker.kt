@@ -52,7 +52,7 @@ import java.lang.reflect.Field
  * @since 2024-06-22
  */
 object HomeHandleAnimatorHooker {
-    /** 远程配置只读视图：由框架异步镜像 App 侧写入，非即时值来源 */
+    /** 远程配置只读视图：由框架异步镜像 App 侧写入，非即时值来源（句柄由 XposedRuntime 缓存） */
     private class Prefs(private val group: String) {
         fun getBoolean(key: String, def: Boolean): Boolean =
             XposedRuntime.prefBoolean(group, key, def)
@@ -136,6 +136,9 @@ object HomeHandleAnimatorHooker {
     private var glassCacheDark = -1f
     private var glassCacheStrength = -1f
 
+    /** 复用实例：onDraw / outline 回调在动画期间每帧调用，避免每帧分配 RectF */
+    private val scaledPillCache = RectF()
+
     /** 最近一次配置广播里的液态玻璃键值（编码格式），仅用于判断哪些玻璃键发生了变化 */
     private val lastGlassValues = HashMap<String, String>(32)
 
@@ -212,10 +215,12 @@ object HomeHandleAnimatorHooker {
         val halfHeight = raw.height() * heightScale / 2f
         val centerX = raw.centerX()
         val centerY = raw.centerY()
-        return RectF(
-            centerX - halfWidth, centerY - halfHeight,
-            centerX + halfWidth, centerY + halfHeight,
-        )
+        return scaledPillCache.apply {
+            set(
+                centerX - halfWidth, centerY - halfHeight,
+                centerX + halfWidth, centerY + halfHeight,
+            )
+        }
     }
 
     /**
@@ -1280,7 +1285,7 @@ object HomeHandleAnimatorHooker {
                         )
                     }
 
-                    mHomeHandle = mHorizontal.findViewById(mHomeHandleId)
+                    val handleView = mHorizontal.findViewById<View>(mHomeHandleId)
                     // 重新 inflate 后新 View 没有玻璃材质，需要重新下发
                     glassApplied = false
                     glassSurfaceEnabled = false
@@ -1296,6 +1301,14 @@ object HomeHandleAnimatorHooker {
                             "MIUI Extra: Please disable Home Handle Anim on Virtual Key Mode !! * 3",
                             Toast.LENGTH_LONG
                         ).show()
+                    } else if (handleView == null) {
+                        // 手势模式下仍未 inflate 出小白条（id 解析失败 / 布局变更）：
+                        // 退化为占位 View，避免后续动画在 lateinit 读取处抛异常拖垮 SystemUI
+                        Log.e("Art_Chen", "[HH] home handle view not found, fallback to stub")
+                        mHomeHandle = TextView(mContext)
+                        glassEligible = false
+                    } else {
+                        mHomeHandle = handleView
                     }
                     homeHandleReady = true
 

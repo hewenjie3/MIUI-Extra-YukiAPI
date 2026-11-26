@@ -4,6 +4,7 @@ import android.content.SharedPreferences
 import android.util.Log
 import io.github.libxposed.api.XposedModule
 import moe.chenxy.miuiextra.data.prefs.DefaultSettings
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * libxposed API 102 运行时上下文。
@@ -40,9 +41,13 @@ object XposedRuntime {
     internal fun module(): XposedModule =
         moduleRef ?: throw IllegalStateException("XposedModule 尚未挂载")
 
+    /** 远程 prefs 句柄缓存：按 group 只向框架索取一次，避免配置读取热路径反复跨进程取句柄 */
+    private val remotePrefsCache = ConcurrentHashMap<String, SharedPreferences>(4)
+
     /** 读取模块 App 侧同步到框架的远程 SharedPreferences（hook 进程内只读） */
     fun remotePreferences(group: String): SharedPreferences? =
-        runCatching { module().getRemotePreferences(group) }.getOrNull()
+        remotePrefsCache[group] ?: runCatching { module().getRemotePreferences(group) }
+            .getOrNull()?.also { remotePrefsCache[group] = it }
 
     /**
      * 读配置：远程配置缺少该键时回落到与 App 种子默认值同源的出厂值

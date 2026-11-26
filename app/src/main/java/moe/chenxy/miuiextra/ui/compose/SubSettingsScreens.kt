@@ -46,12 +46,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import moe.chenxy.miuiextra.util.ChenUtils
+import moe.chenxy.miuiextra.data.prefs.DefaultSettings
 import moe.chenxy.miuiextra.data.prefs.GlassSettings
 import moe.chenxy.miuiextra.data.prefs.PrefsLiveSync
 import kotlin.math.roundToInt
@@ -258,7 +260,9 @@ private fun IntField(
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     allowNegative: Boolean = false,
+    onCommit: (() -> Unit)? = null,
 ) {
+    val commit = onCommit
     OutlinedTextField(
         value = value,
         // MODIFIED: 允许偏移类字段输入负号（原实现对 '-' 直接丢弃，导致无法自定义向上/向左）
@@ -269,7 +273,11 @@ private fun IntField(
         label = { Text(label) },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         singleLine = true,
-        modifier = modifier,
+        modifier = modifier.then(
+            // 失焦时收敛：越界/非法输入回写为实际生效值，避免显示与实际不一致
+            if (commit == null) Modifier
+            else Modifier.onFocusChanged { focus -> if (!focus.isFocused) commit() }
+        ),
     )
 }
 
@@ -286,7 +294,12 @@ fun VibratorRemapScreen(onBack: () -> Unit) {
         listOf("map_range_1_10", "map_range_11_20", "map_range_21_40", "map_range_41_70", "map_range_71_500")
     }
     val rangeLabels = remember { listOf("极短震动 (1 - 10 ms)", "短震动 (11 - 20 ms)", "中等震动 (21 - 40 ms)", "较长震动 (41 - 70 ms)", "长震动 (71 - 500 ms)") }
-    val rangeValues = remember { rangeKeys.map { key -> mutableStateOf(prefs.getString(key, "0") ?: "0") } }
+    // 默认值与 Hook 同源（DefaultSettings），否则用户未改动时页面展示与生效值不一致
+    val rangeValues = remember {
+        rangeKeys.map { key ->
+            mutableStateOf(prefs.getString(key, DefaultSettings.defaultString(key, "0")) ?: "0")
+        }
+    }
     // 正在选择效果的区间下标，非空时弹出效果选择器
     var pickingRange by rememberSaveable { mutableStateOf<Int?>(null) }
 
@@ -513,17 +526,28 @@ fun HomeHandleCustomScreen(onBack: () -> Unit) {
     var followMax by rememberSaveable { mutableStateOf(prefs.getInt("home_handle_follow_max", 160)) }
 
     // MODIFIED: 写入后广播，SystemUI 注入进程才能实时预览动画参数；
-    //  输入框按字符触发，广播去抖 300ms，避免每次按键都做全量配置同步
+    //  输入框按字符触发，落盘 + 广播统一去抖 300ms，避免每次按键都做一次跨进程配置同步
     val syncHandler = remember { Handler(Looper.getMainLooper()) }
+    // 待落盘值：输入框按字符触发，落盘与广播统一去抖，避免每敲一个字符做一次跨进程配置提交
+    val pendingValues = remember { LinkedHashMap<String, Any>(8) }
     val syncRunnable = remember {
-        Runnable { PrefsLiveSync.notifyChanged(context, PREFS_MAIN) }
+        Runnable {
+            pendingValues.forEach { (key, value) ->
+                PrefsLiveSync.applyValue(context, PREFS_MAIN, key, value)
+            }
+            pendingValues.clear()
+            PrefsLiveSync.notifyChanged(context, PREFS_MAIN)
+        }
     }
     DisposableEffect(Unit) {
-        onDispose { syncHandler.removeCallbacks(syncRunnable) }
+        onDispose {
+            // 退出前立即 flush：否则 300ms 内返回会让本次改动既不落盘也不广播
+            syncHandler.removeCallbacks(syncRunnable)
+            syncRunnable.run()
+        }
     }
     fun put(key: String, value: Any) {
-        // 输入框按字符触发：只写值，广播去抖 300ms
-        PrefsLiveSync.applyValue(context, PREFS_MAIN, key, value)
+        pendingValues[key] = value
         syncHandler.removeCallbacks(syncRunnable)
         syncHandler.postDelayed(syncRunnable, 300)
     }
@@ -578,6 +602,13 @@ private fun StateCard(
                     },
                     allowNegative = f.signed,
                     modifier = Modifier.weight(1f),
+                    onCommit = {
+                        // 失焦收敛显示值：越界或非法输入回写为真正生效的值
+                        val clamped = (state.value.toIntOrNull() ?: prefs.getInt(f.key, f.def))
+                            .coerceIn(f.min, f.max)
+                        state.value = clamped.toString()
+                        onPersist(f.key, clamped)
+                    },
                 )
             }
         }

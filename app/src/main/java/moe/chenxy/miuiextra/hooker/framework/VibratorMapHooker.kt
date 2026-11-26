@@ -2,7 +2,7 @@ package moe.chenxy.miuiextra.hooker.framework
 
 import android.content.SharedPreferences
 import android.os.SystemClock
-import android.os.VibrationEffect
+import android.util.Log
 import moe.chenxy.miuiextra.util.ChenUtils
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
@@ -18,20 +18,12 @@ import java.util.concurrent.ConcurrentHashMap
  * @since 2024-06-22
  */
 object VibratorMapHooker {
-    /** 远程 prefs 句柄：首次取到即缓存，避免振动热路径反复向框架索取句柄 */
-    @Volatile
-    private var mainPrefsRef: SharedPreferences? = null
-
-    @Volatile
-    private var effectPrefsRef: SharedPreferences? = null
-
+    /** 远程 prefs 句柄由 XposedRuntime 按 group 统一缓存，此处只做取值语义封装 */
     private val vibratorPrefs: SharedPreferences?
-        get() = mainPrefsRef ?: XposedRuntime.remotePreferences("chen_vibrator_settings")
-            ?.also { mainPrefsRef = it }
+        get() = XposedRuntime.remotePreferences("chen_vibrator_settings")
 
     private val vibratorEffectPrefs: SharedPreferences?
-        get() = effectPrefsRef ?: XposedRuntime.remotePreferences("chen_vibrator_effect_settings")
-            ?.also { effectPrefsRef = it }
+        get() = XposedRuntime.remotePreferences("chen_vibrator_effect_settings")
 
     /** 开关/强度/时长映射的缓存有效期：振动热路径按 TTL 批量刷新，避免每次振动多次跨进程读取 */
     private const val PREFS_CACHE_TTL_MS = 500L
@@ -75,22 +67,31 @@ object VibratorMapHooker {
      */
     private var mSupportPerformStepId: Boolean? = null
 
-    /** android.os.vibrator.PrebakedSegment（隐藏类），HyperOS4 用它触发预置振动效果 */
-    private val prebakedSegmentClass by lazy {
-        Reflect.loadClass("android.os.vibrator.PrebakedSegment")
+    /**
+     * android.os.vibrator.PrebakedSegment（隐藏类），HyperOS4 用它触发预置振动效果。
+     *
+     * 该类不是 AOSP 标准类，缺失的系统上必须可空退出；否则在注册 Hook 阶段抛
+     * ClassNotFoundException 会中断整个 system_server 侧的 Hook 安装。
+     */
+    private val prebakedSegmentClass: Class<*>? by lazy {
+        Reflect.loadClassOrNull("android.os.vibrator.PrebakedSegment")
     }
 
     /** android.os.VibrationEffect$Composed（隐藏类），HyperOS4 预置振动 step 内持有 */
-    private val composedClass by lazy {
-        Reflect.loadClass("android.os.VibrationEffect\$Composed")
+    private val composedClass: Class<*>? by lazy {
+        Reflect.loadClassOrNull("android.os.VibrationEffect\$Composed")
     }
 
     /** PrebakedSegment(effectId, shouldFallback, effectStrength) 构造器，振动热路径缓存 */
-    private val prebakedSegmentConstructor: Constructor<*> by lazy {
-        prebakedSegmentClass.getDeclaredConstructor(
-            Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
-            Int::class.javaPrimitiveType
-        ).apply { isAccessible = true }
+    private val prebakedSegmentConstructor: Constructor<*>? by lazy {
+        prebakedSegmentClass?.let { clazz ->
+            runCatching {
+                clazz.getDeclaredConstructor(
+                    Int::class.javaPrimitiveType, Boolean::class.javaPrimitiveType,
+                    Int::class.javaPrimitiveType
+                ).apply { isAccessible = true }
+            }.getOrNull()
+        }
     }
 
     /** 各类 vibrator 实例是否支持 on(long, long, PrebakedSegment)（HyperOS4），按运行时类型缓存 */
@@ -107,8 +108,9 @@ object VibratorMapHooker {
             vibratorController, "on", longType, longType, longType
         )
         // 新签名：on(long vibrationId, long stepId, PrebakedSegment)
-        val isNewPrebakedOn = ChenUtils.hasMethodSignature(
-            vibratorController, "on", longType, longType, prebakedSegmentClass
+        val prebakedCls = prebakedSegmentClass
+        val isNewPrebakedOn = prebakedCls != null && ChenUtils.hasMethodSignature(
+            vibratorController, "on", longType, longType, prebakedCls
         )
 
         // Hook for Normal Vibrator Remap
@@ -128,7 +130,8 @@ object VibratorMapHooker {
             val vibrationId = if (isNewVibratorOn) args[0] as Long else args[1] as Long
             val stepId = if (isNewVibratorOn) args[1] as Long else 0L
             refreshPrefsCache()
-            val remapThis = remapEnabled && millis < 500
+            // 仅重映射有限时长：-1（无限重复）与 0（零时长）必须保持系统原语义
+            val remapThis = remapEnabled && millis in 1..499
             remapInFlight = remapThis
 
             if (remapThis) {
@@ -144,29 +147,34 @@ object VibratorMapHooker {
 
         // Remap Prebaked Vibrate
         // 旧签名：on(PrebakedSegment, long)
-        val onPrebaked = Reflect.findMethod(
-            vibratorController, "on",
-            parameterTypes = if (isNewPrebakedOn) {
-                arrayOf(longType, longType, prebakedSegmentClass)
-            } else {
-                arrayOf(prebakedSegmentClass, longType)
-            }
-        )
-        onPrebaked.intercept { chain ->
-            val args = chain.args
-            refreshPrefsCache()
-            if (effectRemapEnabled) {
-                initEffectMap()
-                // 新签名中 PrebakedSegment 为第 3 个参数
-                val segment = if (isNewPrebakedOn) args[2] else args[0]
-                val effectId = Reflect.callMethod(segment, "getEffectId") as Int
-
-                if (mEffectMap.containsKey(effectId)) {
-                    // PrebakedSegment 为可变对象，直接改写其 mEffectId 字段即可
-                    Reflect.setObjectField(segment, "mEffectId", mEffectMap[effectId])
+        // PrebakedSegment 不可用时整体跳过，不影响时长重映射等其它 Hook
+        if (prebakedCls != null) {
+            val onPrebaked = Reflect.findMethod(
+                vibratorController, "on",
+                parameterTypes = if (isNewPrebakedOn) {
+                    arrayOf(longType, longType, prebakedCls)
+                } else {
+                    arrayOf(prebakedCls, longType)
                 }
+            )
+            onPrebaked.intercept { chain ->
+                val args = chain.args
+                refreshPrefsCache()
+                if (effectRemapEnabled) {
+                    initEffectMap()
+                    // 新签名中 PrebakedSegment 为第 3 个参数
+                    val segment = if (isNewPrebakedOn) args[2] else args[0]
+                    val effectId = Reflect.callMethod(segment, "getEffectId") as Int
+
+                    if (mEffectMap.containsKey(effectId)) {
+                        // PrebakedSegment 为可变对象，直接改写其 mEffectId 字段即可
+                        Reflect.setObjectField(segment, "mEffectId", mEffectMap[effectId])
+                    }
+                }
+                chain.proceed()
             }
-            chain.proceed()
+        } else {
+            Log.w("Art_Chen", "[Vibrator] PrebakedSegment unavailable, skip prebaked hooks")
         }
 
         // This fixed Kernel Panic on Xiaomi 13 Ultra issue
@@ -194,7 +202,8 @@ object VibratorMapHooker {
             // 新旧签名中第 1 个参数均为振动时长
             val millis = chain.args[0] as Long
             refreshPrefsCache()
-            val remapThis = remapEnabled && millis < 500
+            // 仅重映射有限时长：-1（无限重复）与 0（零时长）必须保持系统原语义
+            val remapThis = remapEnabled && millis in 1..499
             remapInFlight = remapThis
 
             // HyperOS4(Android17) 振动链路不再经过 VibratorController#on，
@@ -293,7 +302,10 @@ object VibratorMapHooker {
      */
     private fun getRemapStrength(): Long = (remapStrengthLevel - 1).coerceIn(0, 2).toLong()
 
-    /** 时长区间 → 效果 ID；映射表由 [refreshPrefsCache] 批量刷新，热路径不再逐次读远程配置 */
+    /**
+     * 时长区间 → 效果 ID（映射表由 [refreshPrefsCache] 批量刷新，热路径不再逐次读远程配置）。
+     * 越界返回 -1 表示不重映射，保持系统原行为。
+     */
     private fun mapMillisRangeToID(millis: Long): Long {
         val table = rangeEffectIds
         return when (millis) {
@@ -302,7 +314,7 @@ object VibratorMapHooker {
             in 21..40 -> table[2]
             in 41..70 -> table[3]
             in 71..500 -> table[4]
-            else -> VibrationEffect.EFFECT_CLICK.toLong()
+            else -> -1L
         }
     }
 
@@ -335,12 +347,13 @@ object VibratorMapHooker {
      */
     private fun findPrebakedSegment(stepInstance: Any?): Any? {
         if (stepInstance == null) return null
+        val segmentCls = prebakedSegmentClass ?: return null
         return try {
             Reflect.getObjectField(stepInstance, "segment")
         } catch (e: Throwable) {
             try {
                 stepInstance.javaClass.declaredFields.firstOrNull {
-                    it.type == prebakedSegmentClass
+                    it.type == segmentCls
                 }?.let { field ->
                     field.isAccessible = true
                     field.get(stepInstance)
@@ -360,17 +373,19 @@ object VibratorMapHooker {
      */
     private fun findComposedPrebakedSegments(stepInstance: Any?): List<Any> {
         if (stepInstance == null) return emptyList()
+        val composed = composedClass ?: return emptyList()
+        val segmentCls = prebakedSegmentClass ?: return emptyList()
         val result = ArrayList<Any>(4)
         try {
             var clazz: Class<*>? = stepInstance.javaClass
             while (clazz != null) {
                 clazz.declaredFields.forEach { field ->
-                    if (field.type == composedClass) {
+                    if (field.type == composed) {
                         field.isAccessible = true
-                        val composed = field.get(stepInstance) ?: return@forEach
-                        val segments = Reflect.callMethod(composed, "getSegments") as? List<*>
+                        val composedValue = field.get(stepInstance) ?: return@forEach
+                        val segments = Reflect.callMethod(composedValue, "getSegments") as? List<*>
                         segments?.forEach { segment ->
-                            if (segment != null && prebakedSegmentClass.isInstance(segment)) {
+                            if (segment != null && segmentCls.isInstance(segment)) {
                                 result.add(segment)
                             }
                         }
@@ -429,18 +444,20 @@ object VibratorMapHooker {
         // 它没有旧版 VibratorController 的 mNativeWrapper 字段，而是提供
         // on(long vibrationId, long stepId, PrebakedSegment) 入口，
         // 其内部最终调用 IVibrator#perform(effectId, effectStrength)，语义与旧 NativeWrapper#perform 一致
-        val hasPrebakedOn = prebakedOnSupportCache.getOrPut(thiz.javaClass) {
+        val segmentCls = prebakedSegmentClass
+        val hasPrebakedOn = segmentCls != null && prebakedOnSupportCache.getOrPut(thiz.javaClass) {
             ChenUtils.hasMethodSignature(
-                thiz.javaClass, "on", longType, longType, prebakedSegmentClass
+                thiz.javaClass, "on", longType, longType, segmentCls
             )
         }
         if (hasPrebakedOn) {
             // 参数顺序：effectId, shouldFallback, effectStrength
-            val segment =
-                prebakedSegmentConstructor.newInstance(effectId.toInt(), false, effectStrength.toInt())
+            val segment = prebakedSegmentConstructor
+                ?.newInstance(effectId.toInt(), false, effectStrength.toInt())
+                ?: return
             Reflect.callMethodExact(
                 thiz, "on",
-                arrayOf<Class<*>?>(longType, longType, prebakedSegmentClass),
+                arrayOf<Class<*>?>(longType, longType, segmentCls),
                 vibrationId, stepId, segment
             )
             return

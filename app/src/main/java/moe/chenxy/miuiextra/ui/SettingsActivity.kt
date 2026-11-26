@@ -1,15 +1,16 @@
 package moe.chenxy.miuiextra.ui
 
-import android.annotation.SuppressLint
-import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.runtime.mutableStateOf
 import androidx.core.view.WindowCompat
-import moe.chenxy.miuiextra.util.ChenUtils
+import moe.chenxy.miuiextra.data.prefs.RemotePrefsSync
 import moe.chenxy.miuiextra.ui.compose.MiuiExtraSettingsScreen
+import moe.chenxy.miuiextra.util.ChenUtils
 
 const val SHELL_RESTART_SYSTEMUI = "killall com.android.systemui"
 
@@ -21,7 +22,9 @@ class SettingsActivity : AppCompatActivity() {
     /** 必须是 Compose State，onResume 重新检测后才会触发重组刷新激活状态 */
     private val isActivated = mutableStateOf(false)
 
-    @SuppressLint("WorldReadableFiles")
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val refreshActivated = Runnable { isActivated.value = checkActivated() }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
@@ -29,6 +32,8 @@ class SettingsActivity : AppCompatActivity() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
 
         isActivated.value = checkActivated()
+        // 服务绑定是异步的：首次未连上时延迟复查一次，避免误显示「未连接」
+        if (!isActivated.value) mainHandler.postDelayed(refreshActivated, 1500L)
 
         setContent {
             MiuiExtraSettingsScreen(
@@ -51,22 +56,20 @@ class SettingsActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 重新确认激活状态（设置页从后台返回时刷新）
+        // 重新确认连接状态（设置页从后台返回时刷新）
         isActivated.value = checkActivated()
     }
 
-    /**
-     * 判断模块是否已在 LSPosed 中激活。
-     *
-     * getSharedPreferences 会被 LSPosed Hook 改写路径为可读目录，未激活时抛 SecurityException。
-     *
-     * @return 已激活返回 true
-     */
-    @SuppressLint("WorldReadableFiles")
-    private fun checkActivated(): Boolean {
-        return runCatching {
-            getSharedPreferences("chen_main_settings", Context.MODE_PRIVATE)
-            true
-        }.getOrDefault(false)
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(refreshActivated)
+        super.onDestroy()
     }
+
+    /**
+     * 模块与 libxposed 服务的连接状态。
+     *
+     * 旧实现依赖 getSharedPreferences 抛 SecurityException 判断「未激活」，但 MODE_PRIVATE
+     * 下不会抛异常，状态恒为已激活；这里改用 libxposed 服务绑定状态作为真实判据。
+     */
+    private fun checkActivated(): Boolean = RemotePrefsSync.isServiceBound()
 }
