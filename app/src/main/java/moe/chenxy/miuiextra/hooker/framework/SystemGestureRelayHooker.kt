@@ -100,17 +100,24 @@ object SystemGestureRelayHooker {
                     override fun onReceive(ctx: Context?, intent: Intent?) {
                         if (intent?.action != ACTION_REGISTER) return
                         // 校验发送方必须是 SystemUI，防止第三方伪造 binder。
-                        // onReceive 运行在主线程，Binder 调用身份此时已丢失（getCallingUid 只会
-                        // 返回本进程 uid），因此 API 34+ 改用 getSentFromUid 取真实发送方
-                        // （SystemUI 侧发送时已开启 shareIdentity）；低版本沿用原判定。
-                        val callingUid = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                            runCatching { sentFromUid }.getOrDefault(Binder.getCallingUid())
-                        } else {
-                            Binder.getCallingUid()
+                        // 同时尝试两个身份来源：API 34+ 的 getSentFromUid（发送端已开启 shareIdentity，
+                        // 取不到身份时返回 -1）与 Binder.getCallingUid()（部分框架在 onReceive 内仍保留
+                        // 调用身份）。任一来源能解析到 com.android.systemui 即放行。
+                        val candidates = HashSet<Int>(2)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            runCatching { sentFromUid }.getOrNull()
+                                ?.takeIf { it >= 0 }?.let { candidates.add(it) }
                         }
-                        val pkgs = ctx?.packageManager?.getPackagesForUid(callingUid)
-                        if (pkgs?.contains("com.android.systemui") != true) {
-                            Log.w(TAG, "[GestureRelay] register denied for uid $callingUid")
+                        candidates.add(Binder.getCallingUid())
+                        val verified = candidates.any { uid ->
+                            ctx?.packageManager?.getPackagesForUid(uid)
+                                ?.contains("com.android.systemui") == true
+                        }
+                        if (!verified) {
+                            Log.w(
+                                TAG,
+                                "[GestureRelay] register denied, uid=${candidates.joinToString()}"
+                            )
                             return
                         }
                         val binder = intent.extras?.getBinder("relay") ?: return
