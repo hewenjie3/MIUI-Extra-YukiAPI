@@ -22,20 +22,21 @@ object XposedRuntime {
     @Volatile
     private var moduleRef: XposedModule? = null
 
-    /** 当前目标进程的 ClassLoader（system_server 或目标应用） */
+    /** 当前目标进程的 ClassLoader（本进程首个注入回调提供的 loader，之后不再覆盖） */
     @Volatile
     var classLoader: ClassLoader? = null
+        private set
 
-    @Volatile
-    private var defaultClassLoader: ClassLoader? = null
-
-    /** 由 [XposedModule] 生命周期回调调用 */
+    /**
+     * 由 [XposedModule] 生命周期回调调用。
+     *
+     * loader 只保留首个：system_server / SystemUI 会持续收到其它包的 `onPackageReady`
+     * （实测 system_server 收到 com.tencent.mm、com.android.providers.settings 等），
+     * 若每次覆盖，运行期反射就要靠父委派才能侥幸命中，属于隐患。
+     */
     internal fun attach(module: XposedModule, loader: ClassLoader? = null) {
         moduleRef = module
-        if (loader != null) {
-            classLoader = loader
-            if (defaultClassLoader == null) defaultClassLoader = loader
-        }
+        if (loader != null && classLoader == null) classLoader = loader
     }
 
     internal fun module(): XposedModule =
@@ -81,7 +82,7 @@ object XposedRuntime {
 
     /** 面向目标进程的类加载器；未设置时回退到模块自身的 ClassLoader */
     fun loader(): ClassLoader =
-        classLoader ?: defaultClassLoader ?: XposedRuntime::class.java.classLoader!!
+        classLoader ?: XposedRuntime::class.java.classLoader!!
 
     fun log(message: String, tag: String = DEFAULT_TAG) {
         runCatching { module().log(Log.WARN, tag, message) }
