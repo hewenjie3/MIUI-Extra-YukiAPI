@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -33,19 +34,19 @@ object PrefsLiveSync {
     /** Intent extra：配置文件名（Kotlin String） */
     const val EXTRA_PREFS_NAME = "prefs_name"
 
-    /** Intent extra：全量键值表 HashMap<String, String>，值带类型前缀编码（b:/i:/l:/f:/s:） */
+    /** Intent extra：全量键值（Bundle：key → 类型前缀编码后的字符串，b:/i:/l:/f:/s:/set:） */
     const val EXTRA_PREFS_MAP = "prefs_map"
 
     /** App 侧：写入完成后广播该配置文件的全量键值 */
     fun notifyChanged(context: Context, prefsName: String) {
         runCatching {
             val prefs = context.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
-            val encoded = HashMap<String, String>(prefs.all.size.coerceAtLeast(16))
-            prefs.all.forEach { (k, v) -> encoded[k] = encodeValue(v) }
+            val bundle = Bundle()
+            prefs.all.forEach { (k, v) -> bundle.putString(k, encodeValue(v)) }
             context.sendBroadcast(
                 Intent(ACTION_PREFS_CHANGED)
                     .putExtra(EXTRA_PREFS_NAME, prefsName)
-                    .putExtra(EXTRA_PREFS_MAP, encoded)
+                    .putExtra(EXTRA_PREFS_MAP, bundle)
             )
         }.onFailure { android.util.Log.w("Art_Chen", "[PrefsSync] send failed", it) }
     }
@@ -81,8 +82,11 @@ object PrefsLiveSync {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(ctx: Context?, intent: Intent?) {
                 if (intent?.getStringExtra(EXTRA_PREFS_NAME) != prefsName) return
-                @Suppress("UNCHECKED_CAST")
-                val map = intent.getSerializableExtra(EXTRA_PREFS_MAP) as? Map<String, String> ?: return
+                val extra = intent.getBundleExtra(EXTRA_PREFS_MAP) ?: return
+                val map = HashMap<String, String>(extra.size().coerceAtLeast(8))
+                extra.keySet().forEach { key ->
+                    extra.getString(key)?.let { map[key] = it }
+                }
                 onChanged(map)
             }
         }
