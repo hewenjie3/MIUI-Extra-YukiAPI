@@ -81,6 +81,12 @@ object DefaultSettings {
 
         // 主题兼容
         "theme_compatible_enabled" to true,
+
+        // 任意门（首版仅静态图片提取）
+        AnyDoorSettings.KEY_ENABLED to AnyDoorSettings.DEFAULT_ENABLED,
+        AnyDoorSettings.KEY_TARGET_LIST to AnyDoorSettings.DEFAULT_TARGET_LIST,
+        AnyDoorSettings.KEY_DEFAULT_ACTION to AnyDoorSettings.DEFAULT_ACTION,
+        AnyDoorSettings.KEY_MIN_SIZE_PX to AnyDoorSettings.DEFAULT_MIN_SIZE_PX,
     )
 
     private val VIBRATOR_DEFAULTS: Map<String, Any> = linkedMapOf(

@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Gesture
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Vibration
@@ -345,6 +346,29 @@ fun MiuiExtraSettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+
+            FeatureCard(
+                icon = Icons.Filled.PhotoLibrary,
+                title = "任意门",
+                subtitle = "提取当前页面图片并保存或分享（仅静态图片）",
+            ) {
+                Text(
+                    text = "在快捷设置面板添加「任意门」磁贴；点击磁贴提取当前页面图片，支持保存到相册或经系统分享面板分享。",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        context.startActivity(
+                            Intent().setClassName(
+                                context,
+                                "moe.chenxy.miuiextra.ui.AnyDoorSettingsActivity",
+                            ),
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("任意门设置") }
             }
 
             OutlinedButton(
