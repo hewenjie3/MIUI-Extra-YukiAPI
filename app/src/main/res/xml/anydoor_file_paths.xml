@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- 任意门临时文件与分享目录：仅暴露 cacheDir/anydoor，退出即清理 -->
-<paths>
-    <cache-path name="anydoor" path="anydoor/" />
-</paths>

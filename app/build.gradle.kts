@@ -107,8 +107,6 @@ android {
         buildConfig = true
         // MODIFIED: 启用 Compose，用于重做设置界面
         compose = true
-        // MODIFIED: 任意门跨进程桥接需要 AIDL 生成 Stub
-        aidl = true
     }
 
     lint {

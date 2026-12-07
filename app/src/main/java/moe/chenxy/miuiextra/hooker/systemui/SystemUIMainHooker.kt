@@ -11,10 +11,6 @@ import moe.chenxy.miuiextra.xposed.XposedRuntime
  */
 object SystemUIMainHooker {
     fun onHook() {
-        // 任意门抓屏中继：仅在总开关开启时安装（G1 已确认 SystemUI 持有 READ_FRAME_BUFFER）
-        runCatching { AnyDoorCaptureHooker.onHook() }
-            .onFailure { Log.w("Art_Chen", "[MainHooker] load AnyDoorCaptureHooker failed", it) }
-
         // 音量条动效：音量面板位于 SystemUI 插件(miui.systemui.plugin)内，需经插件 ClassLoader 加载
         SystemUIPluginHook.onHook()
 

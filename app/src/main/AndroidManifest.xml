@@ -5,8 +5,6 @@
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- 声明并持有签名级权限：发送配置同步广播给注入进程的接收器 -->
     <uses-permission android:name="moe.chenxy.miuiextra.permission.PREFS_SYNC" />
-    <!-- 声明并持有签名级权限：向 SystemUI 抓屏接收器发起请求（广播 extras 会被 MIUI 剥离，改用权限校验来源） -->
-    <uses-permission android:name="moe.chenxy.miuiextra.permission.ANYDOOR_CAPTURE" />
 
     <!-- Android 11+ 包可见性：应用选择列表需要读取所有带启动入口的应用 -->
     <queries>
@@ -19,11 +17,6 @@
     <!-- 配置实时同步广播的发送权限：仅本模块（同签名）可发送，防第三方伪造 -->
     <permission
         android:name="moe.chenxy.miuiextra.permission.PREFS_SYNC"
-        android:protectionLevel="signature" />
-
-    <!-- 抓屏请求广播的发送权限：仅本模块（同签名）可发送 -->
-    <permission
-        android:name="moe.chenxy.miuiextra.permission.ANYDOOR_CAPTURE"
         android:protectionLevel="signature" />
 
     <application
@@ -75,50 +68,6 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-
-        <!-- 任意门：快捷磁贴唤起入口（无需额外权限，由系统绑定） -->
-        <service
-            android:name=".service.AnyDoorTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_anydoor_tile"
-            android:label="@string/anydoor_tile_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
-
-        <!-- 任意门：全屏透明浮层（抓屏阶段不绘制 UI，避免进入截图） -->
-        <activity
-            android:name=".ui.AnyDoorOverlayActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleInstance"
-            android:taskAffinity=""
-            android:theme="@style/Theme.MiuiExtra.Translucent" />
-
-        <!-- 任意门：设置页（总开关 / 默认行为 / 最小尺寸 / 目标应用与作用域） -->
-        <activity
-            android:name=".ui.AnyDoorSettingsActivity"
-            android:exported="false"
-            android:label="@string/anydoor_settings_entry_title" />
-
-        <!-- 任意门：跨进程桥接服务，导出但由 token + 调用方 uid 双重校验保护 -->
-        <service
-            android:name=".service.AnyDoorBridgeService"
-            android:exported="true"
-            tools:ignore="ExportedService" />
-
-        <!-- 任意门：分享时以 content:// 暴露临时文件 -->
-        <provider
-            android:name="androidx.core.content.FileProvider"
-            android:authorities="${applicationId}.fileprovider"
-            android:exported="false"
-            android:grantUriPermissions="true">
-            <meta-data
-                android:name="android.support.FILE_PROVIDER_PATHS"
-                android:resource="@xml/anydoor_file_paths" />
-        </provider>
 
     </application>
 </manifest>

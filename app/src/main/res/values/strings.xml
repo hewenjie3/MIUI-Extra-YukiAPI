@@ -101,44 +101,4 @@
     <string name="home_handle_offset_y_title">Offset Y</string>
     <string name="optimize_global_action_title">Optimize Power UI</string>
     <string name="optimize_global_action_summary">Optimize the blur background and animation</string>
-
-    <!-- 任意门 AnyDoor -->
-    <string name="anydoor_tile_label">AnyDoor</string>
-    <string name="anydoor_tile_disabled_hint">Enable AnyDoor in settings first</string>
-    <string name="anydoor_title">AnyDoor</string>
-    <string name="anydoor_settings_entry_title">AnyDoor</string>
-    <string name="anydoor_settings_entry_summary">Extract images on the current page, then save or share (static images only)</string>
-    <string name="anydoor_enabled_title">Enable AnyDoor</string>
-    <string name="anydoor_enabled_summary">When off, the tile will not open the overlay and all capture hooks stay uninstalled</string>
-    <string name="anydoor_default_action_title">Default action</string>
-    <string name="anydoor_action_preview">Preview</string>
-    <string name="anydoor_action_save">Save</string>
-    <string name="anydoor_action_share">Share</string>
-    <string name="anydoor_min_size_title">Minimum image edge (px)</string>
-    <string name="anydoor_min_size_summary">Images whose width or height is below this are filtered out; default 150</string>
-    <string name="anydoor_target_title">Target apps</string>
-    <string name="anydoor_target_summary">Capture hooks are installed only for the listed apps. After adding, force-stop the app so it re-injects</string>
-    <string name="anydoor_target_empty">No target app added; only full-screen capture is available</string>
-    <string name="anydoor_target_pick">Choose target apps</string>
-    <string name="anydoor_add_tile_hint">Add the "AnyDoor" tile to the Quick Settings panel</string>
-    <string name="anydoor_force_stop_hint">After adding a target, force-stop the app and reopen it to activate injection</string>
-    <string name="anydoor_provider_warning">Never add the provider processes of media / externalstorage / downloads to the scope, or the injection framework will crash</string>
-
-    <string name="anydoor_origin_original">Original file</string>
-    <string name="anydoor_origin_decoded">Decoded bitmap</string>
-    <string name="anydoor_origin_render">Page render</string>
-    <string name="anydoor_list_empty">No extractable image</string>
-    <string name="anydoor_loading">Collecting images…</string>
-    <string name="anydoor_capture_failed">Failed to capture the screen</string>
-    <string name="anydoor_capture_retry">Retry</string>
-    <string name="anydoor_exit">Exit</string>
-    <string name="anydoor_secure_blocked">This app blocks screen capture</string>
-    <string name="anydoor_target_not_running">Target app is not running; open it first, then invoke AnyDoor</string>
-    <string name="anydoor_only_screenshot_hint">Only full-screen capture is available; go to settings to add apps</string>
-    <string name="anydoor_save_success">Saved to gallery</string>
-    <string name="anydoor_save_failed">Save failed</string>
-    <string name="anydoor_share">Share</string>
-    <string name="anydoor_share_as_file">Share as file</string>
-    <string name="anydoor_export_unavailable">Export failed; switch back to the app and retry</string>
-    <string name="anydoor_share_failed">Unable to open the share sheet</string>
 </resources>

@@ -104,44 +104,4 @@
     <string name="home_handle_follow_summary">按压导航区域时，手势条跟随手指移动</string>
     <string name="home_handle_follow_max_title">跟随范围 (px)</string>
     <string name="home_handle_custom_header">跟随与状态</string>
-
-    <!-- 任意门 AnyDoor -->
-    <string name="anydoor_tile_label">任意门</string>
-    <string name="anydoor_tile_disabled_hint">请先在设置中开启任意门</string>
-    <string name="anydoor_title">任意门</string>
-    <string name="anydoor_settings_entry_title">任意门</string>
-    <string name="anydoor_settings_entry_summary">提取当前页面的图片并保存或分享（仅静态图片）</string>
-    <string name="anydoor_enabled_title">启用任意门</string>
-    <string name="anydoor_enabled_summary">关闭后磁贴不唤起浮层，所有采集 Hook 停止安装</string>
-    <string name="anydoor_default_action_title">默认行为</string>
-    <string name="anydoor_action_preview">预览</string>
-    <string name="anydoor_action_save">保存</string>
-    <string name="anydoor_action_share">分享</string>
-    <string name="anydoor_min_size_title">最小图片边长（px）</string>
-    <string name="anydoor_min_size_summary">宽或高低于该值的图片会被过滤，默认 150</string>
-    <string name="anydoor_target_title">目标应用</string>
-    <string name="anydoor_target_summary">仅对列表内应用注入采集 Hook；添加后需强制停止该应用使其重新注入</string>
-    <string name="anydoor_target_empty">未添加任何目标应用，当前仅能整屏截图</string>
-    <string name="anydoor_target_pick">选择目标应用</string>
-    <string name="anydoor_add_tile_hint">请在快捷设置面板中添加「任意门」磁贴</string>
-    <string name="anydoor_force_stop_hint">添加目标后需强制停止该应用再打开，注入才会生效</string>
-    <string name="anydoor_provider_warning">严禁把 media / externalstorage / downloads 的 provider 进程加入作用域，会导致注入框架崩溃</string>
-
-    <string name="anydoor_origin_original">原始文件</string>
-    <string name="anydoor_origin_decoded">解码位图</string>
-    <string name="anydoor_origin_render">页面渲染图</string>
-    <string name="anydoor_list_empty">无可提取图片</string>
-    <string name="anydoor_loading">正在收集图片…</string>
-    <string name="anydoor_capture_failed">画面获取失败</string>
-    <string name="anydoor_capture_retry">重试</string>
-    <string name="anydoor_exit">退出</string>
-    <string name="anydoor_secure_blocked">该应用禁止截屏</string>
-    <string name="anydoor_target_not_running">目标应用未运行，请先打开再唤起</string>
-    <string name="anydoor_only_screenshot_hint">当前仅能整屏截图，去设置添加需要提取图片的应用</string>
-    <string name="anydoor_save_success">已保存到相册</string>
-    <string name="anydoor_save_failed">保存失败</string>
-    <string name="anydoor_share">分享</string>
-    <string name="anydoor_share_as_file">以文件分享</string>
-    <string name="anydoor_export_unavailable">导出失败，请切回该应用后重试</string>
-    <string name="anydoor_share_failed">无法打开分享面板</string>
 </resources>

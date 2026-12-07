@@ -3,12 +3,10 @@ package moe.chenxy.miuiextra.hooker
 import io.github.libxposed.api.XposedModule
 import io.github.libxposed.api.XposedModuleInterface
 import android.util.Log
-import moe.chenxy.miuiextra.hooker.media.AnyDoorCollectorInstaller
 import moe.chenxy.miuiextra.hooker.permission.PermissionCountdownRemover
 import moe.chenxy.miuiextra.hooker.systemui.SystemUIMainHooker
 import moe.chenxy.miuiextra.hooker.theme.PersonalAssistantThemeHooker
 import moe.chenxy.miuiextra.hooker.theme.ThemeManagerEnhanceHooker
-import moe.chenxy.miuiextra.data.prefs.AnyDoorSettings
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 
 /**
@@ -33,17 +31,12 @@ class HookEntry : XposedModule() {
     @Volatile
     private var processPackage: String? = null
 
-    /** 当前进程完整进程名（含子进程后缀），用于区分主进程与 `:push` 等子进程 */
-    @Volatile
-    private var processName: String? = null
-
     private companion object {
         const val TAG = "Art_Chen"
     }
 
     override fun onModuleLoaded(param: XposedModuleInterface.ModuleLoadedParam) {
         XposedRuntime.attach(this)
-        processName = param.processName
         processPackage = param.processName.substringBefore(':')
         Log.i(TAG, "[HookEntry] loaded, process=${param.processName}, systemServer=${param.isSystemServer}")
     }
@@ -81,25 +74,6 @@ class HookEntry : XposedModule() {
             "com.android.settings",
             "com.android.permissioncontroller",
             "com.xiaomi.misettings" -> PermissionCountdownRemover.onHook()
-        }
-        installAnyDoorIfTarget(packageName)
-    }
-
-    /**
-     * 任意门采集注入：仅主进程、且当前包在 `anydoor_target_list` 内时才安装。
-     *
-     * 子进程不安装，避免同一份候选在多个进程重复注册 provider；
-     * 列表外的应用不加载任何采集类，零开销。
-     */
-    private fun installAnyDoorIfTarget(packageName: String) {
-        if (processName != packageName) return
-        val raw = XposedRuntime.prefString(
-            AnyDoorSettings.PREFS_MAIN,
-            AnyDoorSettings.KEY_TARGET_LIST,
-            AnyDoorSettings.DEFAULT_TARGET_LIST,
-        )
-        if (packageName in AnyDoorSettings.parseTargets(raw)) {
-            AnyDoorCollectorInstaller.install()
         }
     }
 }
