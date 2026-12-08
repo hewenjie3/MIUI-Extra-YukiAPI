@@ -12,7 +12,9 @@ import android.os.IBinder
 import android.os.Parcel
 import android.util.Log
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
+import moe.chenxy.miuiextra.hooker.InputRelayProtocol
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.intercept
 
@@ -36,6 +38,10 @@ import moe.chenxy.miuiextra.xposed.intercept
  * 3. onPointerEvent 中，downTime 匹配活跃转发会话的事件逐帧 transact(code=1) 转发；
  * 4. SystemUI 进程死亡时通过 linkToDeath 自动清理。
  *
+ * MODIFIED: 复用同一 relay binder 转发音量键 —— hook PhoneWindowManager#interceptKeyBeforeQueueing，
+ *  在音量键 DOWN(首次)/UP 时 transact(code=3) 把 keyCode + action 转发给 SystemUI，
+ *  供音量条动画区分「按键松手」时序（transact code 见 [InputRelayProtocol]）。
+ *
  * @author Art_Chen
  * @since 2026-10-20
  */
@@ -45,12 +51,6 @@ object SystemGestureRelayHooker {
 
     /** SystemUI 端注册 relay binder 的广播 action */
     private const val ACTION_REGISTER = "chen.action.gesture.relay.register"
-
-    /** 转发 MotionEvent 的 transact code */
-    private const val CODE_RELAY_EVENT = 1
-
-    /** 链路确认回执的 transact code */
-    private const val CODE_CONFIRM = 2
 
     /**
      * 手势区判定高度（dp）：底部导航区 + 缓冲区。
@@ -213,6 +213,31 @@ object SystemGestureRelayHooker {
             }
             Log.w(TAG, "[GestureRelay] TouchEventTracker hooked")
         }.onFailure { Log.w(TAG, "[GestureRelay] TouchEventTracker hook failed: $it") }
+
+        // 音量键中继：PhoneWindowManager#interceptKeyBeforeQueueing 对 ACTION_DOWN/UP 都会执行，
+        // 是音量方向与「按键抬起」的权威来源，转发给 SystemUI 驱动音量面板动效。
+        runCatching {
+            val policy = Reflect.loadClass("com.android.server.policy.PhoneWindowManager")
+            val method = Reflect.findMethod(policy, "interceptKeyBeforeQueueing", paramCount = 2)
+            method.intercept { chain ->
+                val result = chain.proceed()
+                val event = chain.args.getOrNull(0) as? KeyEvent
+                val binder = relayBinder
+                if (event != null && binder != null) {
+                    val code = event.keyCode
+                    if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN) {
+                        val action = event.action
+                        if (action == KeyEvent.ACTION_UP ||
+                            (action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+                        ) {
+                            relayVolumeKey(binder, code, action)
+                        }
+                    }
+                }
+                result
+            }
+            Log.w(TAG, "[GestureRelay] PhoneWindowManager hooked")
+        }.onFailure { Log.w(TAG, "[GestureRelay] PhoneWindowManager hook failed: $it") }
     }
 
     /** 判断事件按下位置是否位于屏幕底部手势区 */
@@ -251,7 +276,7 @@ object SystemGestureRelayHooker {
     private fun sendRelayConfirm(binder: IBinder) {
         runCatching {
             val data = Parcel.obtain()
-            binder.transact(CODE_CONFIRM, data, null, IBinder.FLAG_ONEWAY)
+            binder.transact(InputRelayProtocol.CODE_CONFIRM, data, null, IBinder.FLAG_ONEWAY)
             data.recycle()
         }
     }
@@ -267,7 +292,16 @@ object SystemGestureRelayHooker {
     private fun relayEvent(binder: IBinder, event: MotionEvent) {
         val data = Parcel.obtain()
         data.writeParcelable(event, 0)
-        binder.transact(CODE_RELAY_EVENT, data, null, IBinder.FLAG_ONEWAY)
+        binder.transact(InputRelayProtocol.CODE_TOUCH_EVENT, data, null, IBinder.FLAG_ONEWAY)
+        data.recycle()
+    }
+
+    /** oneway Binder 转发音量键 DOWN/UP（仅 keyCode + action） */
+    private fun relayVolumeKey(binder: IBinder, keyCode: Int, action: Int) {
+        val data = Parcel.obtain()
+        data.writeInt(keyCode)
+        data.writeInt(action)
+        binder.transact(InputRelayProtocol.CODE_VOLUME_KEY, data, null, IBinder.FLAG_ONEWAY)
         data.recycle()
     }
 }

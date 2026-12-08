@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.Choreographer
 import android.view.InputEvent
 import android.view.MotionEvent
+import moe.chenxy.miuiextra.hooker.InputRelayProtocol
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.util.ChenUtils
 import java.lang.reflect.Proxy
@@ -34,7 +35,8 @@ import java.lang.reflect.Proxy
  *  1) init 成功后发送注册广播，把 relay binder 递交给 system_server；
  *  2) 收到 system_server 的 CODE_CONFIRM 回执后 relay 链路标记为已确认；
  *  3) relay 事件与 monitor 事件按 (eventTime, action) 去重后统一分发，
- *     保证 pilfer 场景下事件流无缝衔接、桌面场景不重复分发。
+ *     保证 pilfer 场景下事件流无缝衔接、桌面场景不重复分发；
+ *  4) 同一 relay binder 兼作音量键通道（code=3），向 [VolumeKeyListener] 订阅者派发音量键 DOWN/UP。
  */
 object ChenInputEventDispatcher {
     /** 当前 SystemUI 进程的 Context；由 [init] 传入，避免反射 ActivityThread 隐藏 API */
@@ -71,8 +73,9 @@ object ChenInputEventDispatcher {
     private const val RELAY_REGISTER_ATTEMPTS = 10
     private const val RELAY_REGISTER_INTERVAL_MS = 2000L
 
-    private const val CODE_RELAY_EVENT = 1
-    private const val CODE_CONFIRM = 2
+    /** 音量键订阅者：回调在 SystemUI 主线程执行 */
+    @Volatile
+    private var volumeKeyListener: VolumeKeyListener? = null
 
     fun isInited(): Boolean {
         return inited
@@ -210,19 +213,20 @@ object ChenInputEventDispatcher {
     /**
      * 发布 relay Binder 服务端并广播给 system_server。
      *
-     * MODIFIED: 监听 system_server 侧 SystemGestureRelayHooker 转发的 MotionEvent。
-     * code=1 为事件转发（oneway，切主线程后去重分发）；
-     * code=2 为链路确认回执。
+     * MODIFIED: 监听 system_server 侧 SystemGestureRelayHooker 转发的输入事件。
+     * code=1 为 MotionEvent 转发（oneway，切主线程后去重分发）；
+     * code=2 为链路确认回执；code=3 为音量键（keyCode + action）。
+     * transact code 见 [InputRelayProtocol]。
      */
     private fun publishRelayBinder() {
         // 单例持有：进程内只创建一个 relay Binder，避免重发注册时产生多个 binder 节点
         val binder = relayBinder ?: object : Binder() {
             override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-                if (code == CODE_CONFIRM) {
+                if (code == InputRelayProtocol.CODE_CONFIRM) {
                     relayConfirmed = true
                     return true
                 }
-                if (code == CODE_RELAY_EVENT) {
+                if (code == InputRelayProtocol.CODE_TOUCH_EVENT) {
                     val ev = runCatching {
                         @Suppress("DEPRECATION")
                         data.readParcelable<MotionEvent>(MotionEvent::class.java.classLoader)
@@ -231,6 +235,12 @@ object ChenInputEventDispatcher {
                         dispatchDedup(ev, true)
                         ev.recycle()
                     }
+                    return true
+                }
+                if (code == InputRelayProtocol.CODE_VOLUME_KEY) {
+                    val keyCode = data.readInt()
+                    val action = data.readInt()
+                    mainHandler.post { volumeKeyListener?.onVolumeKey(keyCode, action) }
                     return true
                 }
                 return super.onTransact(code, data, reply, flags)
@@ -318,6 +328,16 @@ object ChenInputEventDispatcher {
     fun unregisterInputEventListener(chenInputEventListener: ChenInputEventListener) {
         listeners.remove(chenInputEventListener)
     }
+
+    /** 设置音量键订阅者；system_server 转发的音量键 DOWN/UP 会在主线程回调 */
+    fun setVolumeKeyListener(listener: VolumeKeyListener?) {
+        volumeKeyListener = listener
+    }
+}
+
+/** 音量键订阅者：回调在 SystemUI 主线程执行 */
+interface VolumeKeyListener {
+    fun onVolumeKey(keyCode: Int, action: Int)
 }
 
 /** 输入事件订阅者：回调在 SystemUI 主线程同步分发，事件对象不可跨线程持有或延后使用。 */
