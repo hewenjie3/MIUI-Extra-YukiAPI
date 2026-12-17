@@ -51,7 +51,7 @@ android {
         minSdk = 31
         targetSdk = 35
         versionCode = getVersionCode()
-        versionName = "2.7.3-V-HyperOS4"
+        versionName = "2.7.4-V-HyperOS4"
     }
 
     val gitCode = getVersionCode()
