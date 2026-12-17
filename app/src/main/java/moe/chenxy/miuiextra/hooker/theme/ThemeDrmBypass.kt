@@ -1,6 +1,7 @@
 package moe.chenxy.miuiextra.hooker.theme
 
 import android.util.Log
+import moe.chenxy.miuiextra.data.prefs.DefaultSettings
 import moe.chenxy.miuiextra.xposed.Reflect
 import moe.chenxy.miuiextra.xposed.XposedRuntime
 import moe.chenxy.miuiextra.xposed.intercept
@@ -21,6 +22,8 @@ object ThemeDrmBypass {
 
     private const val TAG = "Art_Chen"
     private const val DRM_MANAGER_CLASS = "miui.drm.DrmManager"
+    private const val PREFS_MAIN = "chen_main_settings"
+    private const val KEY_THEME_COMPAT = "theme_compatible_enabled"
 
     /** 每个进程只安装一次 */
     @Volatile
@@ -32,10 +35,14 @@ object ThemeDrmBypass {
      * 不在安装时判断：system_server 启动极早，若此时远程配置尚未就绪，
      * 条件安装会导致本次开机内所有 DRM 校验失效（表现为主题/图标在系统
      * 定时校验后被还原）。常驻 hook + 调用时判断可彻底规避该时序问题。
+     *
+     * 读取链路异常（远程配置镜像尚未就绪）时回落到与 App 种子默认值同源的出厂值，
+     * 不得回落为 false：否则本次开机内所有 DRM 校验失效，主题会被系统定时校验还原。
      */
-    fun isEnabled(): Boolean = runCatching {
-        XposedRuntime.prefBoolean("chen_main_settings", "theme_compatible_enabled", false)
-    }.getOrDefault(false)
+    fun isEnabled(): Boolean =
+        runCatching { XposedRuntime.prefBoolean(PREFS_MAIN, KEY_THEME_COMPAT, false) }
+            .onFailure { Log.w(TAG, "[ThemeCompat] read switch failed: $it") }
+            .getOrDefault(DefaultSettings.defaultBoolean(KEY_THEME_COMPAT, false))
 
     /** DRM_SUCCESS 枚举常量（反射获取，避免编译期依赖 framework） */
     val drmSuccess: Any? by lazy {

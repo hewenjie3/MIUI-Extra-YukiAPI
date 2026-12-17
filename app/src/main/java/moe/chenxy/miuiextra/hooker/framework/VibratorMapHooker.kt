@@ -82,6 +82,10 @@ object VibratorMapHooker {
         Reflect.loadClassOrNull("android.os.VibrationEffect\$Composed")
     }
 
+    /** 提取失败日志只打一次：该失败是确定性的，避免每次振动都刷 system_server 日志 */
+    @Volatile
+    private var composedExtractFailureLogged = false
+
     /** PrebakedSegment(effectId, shouldFallback, effectStrength) 构造器，振动热路径缓存 */
     private val prebakedSegmentConstructor: Constructor<*>? by lazy {
         prebakedSegmentClass?.let { clazz ->
@@ -282,6 +286,7 @@ object VibratorMapHooker {
                 prebakedHookRegistered = true
             }
         } catch (e: Throwable) {
+            Log.w("Art_Chen", "[Vibrator] PrebakedVibratorStep hook skipped: $e")
         }
 
         // 路径2：HyperOS4 小米重构结构 PerformPrebakedVibratorStep#play()
@@ -300,6 +305,7 @@ object VibratorMapHooker {
                     prebakedHookRegistered = true
                 }
             } catch (e: Throwable) {
+                Log.w("Art_Chen", "[Vibrator] PerformPrebakedVibratorStep hook skipped: $e")
             }
         }
     }
@@ -409,6 +415,10 @@ object VibratorMapHooker {
                 clazz = clazz.superclass
             }
         } catch (e: Throwable) {
+            if (!composedExtractFailureLogged) {
+                composedExtractFailureLogged = true
+                Log.w("Art_Chen", "[Vibrator] extract composed segments failed: $e")
+            }
         }
         return result
     }

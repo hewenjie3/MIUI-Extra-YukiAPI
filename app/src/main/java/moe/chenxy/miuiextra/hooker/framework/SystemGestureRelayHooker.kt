@@ -61,9 +61,9 @@ object SystemGestureRelayHooker {
      */
     private const val GESTURE_AREA_HEIGHT_DP = 117f
 
-    /** 按当前 display 密度换算出的手势区高度（px），未初始化时按 3x 兜底 */
+    /** 构造回调中取得的 system context，仅用于按下时按当前密度换算手势区高度 */
     @Volatile
-    private var gestureAreaHeightPx = 0f
+    private var systemContext: Context? = null
 
     @Volatile
     private var relayBinder: IBinder? = null
@@ -95,7 +95,7 @@ object SystemGestureRelayHooker {
             if (receiverRegistered) return@intercept result
             try {
                 val context = chain.args[0] as Context
-                gestureAreaHeightPx = GESTURE_AREA_HEIGHT_DP * context.resources.displayMetrics.density
+                systemContext = context
                 val receiver = object : BroadcastReceiver() {
                     override fun onReceive(ctx: Context?, intent: Intent?) {
                         if (intent?.action != ACTION_REGISTER) return
@@ -247,8 +247,10 @@ object SystemGestureRelayHooker {
             Reflect.getIntField(listener, "screenHeight")
         }.getOrDefault(0)
         if (screenHeight <= 0) return false
-        val area = gestureAreaHeightPx.takeIf { it > 0f } ?: (GESTURE_AREA_HEIGHT_DP * 3f)
-        return event.y > screenHeight - area
+        // 密度会随「显示大小」调整变化，按下时按当前密度换算，不缓存旧值
+        val density = systemContext?.resources?.displayMetrics?.density ?: 0f
+        if (density <= 0f) return false
+        return event.y > screenHeight - GESTURE_AREA_HEIGHT_DP * density
     }
 
     /** 保存 relay binder 并回执确认链路已建立 */
